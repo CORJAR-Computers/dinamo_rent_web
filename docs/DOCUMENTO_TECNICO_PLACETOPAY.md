@@ -180,7 +180,7 @@ Cada llamada saliente a las API de Place to Pay genera una cabecera criptográfi
     "subscribe": true
   },
   "expiration": "2026-09-21T19:00:00.000Z",
-  "returnUrl": "https://dinamorentacar.com/pago/retorno",
+  "returnUrl": "https://www.dinamorentacar.co/pago/retorno",
   "ipAddress": "190.131.x.x",
   "userAgent": "Mozilla/5.0 DinamoRent/1.0"
 }
@@ -304,7 +304,7 @@ Requisito de certificación: registrar o reemplazar la tarjeta de garantía sin 
     "description": "Tokenizacion tarjeta de garantia - Reserva DIN-189201-4412"
   },
   "expiration": "2026-09-21T19:00:00.000Z",
-  "returnUrl": "https://dinamorentacar.com/api/payments/token/resubscribe/return/<id-de-la-reserva>",
+  "returnUrl": "https://www.dinamorentacar.co/api/payments/token/resubscribe/return/<id-de-la-reserva>",
   "ipAddress": "190.131.x.x",
   "userAgent": "Mozilla/5.0 DinamoRent/1.0 Admin-Tokenization"
 }

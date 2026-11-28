@@ -15,10 +15,10 @@ P2P_LOGIN="dinamo_rent_sandbox"
 P2P_TRAN_KEY="tu_clave_secreta_evertec"
 
 # URL a donde regresa el cliente tras pagar en el checkout de Evertec
-P2P_RETURN_URL="https://dinamorentacar.com/pago/retorno"
+P2P_RETURN_URL="https://www.dinamorentacar.co/pago/retorno"
 
 # URL del webhook para notificaciones asíncronas (opcional / configurable)
-P2P_NOTIFICATION_URL="https://dinamorentacar.com/api/webhooks/placetopay"
+P2P_NOTIFICATION_URL="https://www.dinamorentacar.co/api/webhooks/placetopay"
 ```
 
 ## Checklist para el Paso a Producción
@@ -27,6 +27,6 @@ P2P_NOTIFICATION_URL="https://dinamorentacar.com/api/webhooks/placetopay"
 - [ ] Configurar `P2P_ENV="prod"` en el panel de hosting (Vercel / VPS).
 - [ ] Actualizar `P2P_LOGIN` con el código de comercio real.
 - [ ] Actualizar `P2P_TRAN_KEY` con la llave segura de producción.
-- [ ] Comprobar que `P2P_RETURN_URL` apunte al dominio oficial con protocolo HTTPS (`https://dinamorentacar.com/pago/retorno`).
+- [ ] Comprobar que `P2P_RETURN_URL` apunte al dominio oficial con protocolo HTTPS (`https://www.dinamorentacar.co/pago/retorno`).
 - [ ] Realizar una transacción de prueba de bajo valor con una tarjeta real para validar el ciclo completo de aprobación y retorno.
 - [ ] Solicitar la aprobación final de paso a producción al ejecutivo de cuenta de Evertec.

@@ -1,0 +1,22 @@
+; Respaldo de la zona DNS de dinamorentacar.co ANTES de apuntarla a Vercel.
+; Origen: export del panel de Hostinger (hPanel) del 2026-11-28 18:17:28 UTC.
+; Sirve como rollback del runbook docs/RUNBOOK_DNS_DINAMORENTACAR_CO.md (paso 8).
+;
+; Estado real comprobado el 2026-11-28 18:22 UTC:
+;   - NS autoritativos: artemis.dns-parking.com, hermes.dns-parking.com (Hostinger)
+;   - A @ : 2.57.91.91  (TTL 50)  -> IP de parqueo de Hostinger, sin HTTP (timeout)
+;   - AAAA @ : no existe
+;   - CNAME www : dinamorentacar.co.
+;   - MX / TXT / DMARC / DKIM : no existen (sin correo configurado)
+
+; Zone file for dinamorentacar.co
+; Generated on 2026-11-28 18:17:28 UTC
+
+$ORIGIN dinamorentacar.co
+$TTL 3600
+
+@                              3600 IN SOA   hermes.dns-parking.com. dns.hostinger.com. 2026112802 10000 2400 604800 600
+@                              50 IN A     2.57.91.91
+@                              86400 IN NS    artemis.dns-parking.com.
+                               86400 IN NS    hermes.dns-parking.com.
+www                            300 IN CNAME dinamorentacar.co.

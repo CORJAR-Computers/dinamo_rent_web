@@ -1,5 +1,8 @@
 # Cambio de DNS en Hostinger a Vercel — `dinamorentacar.com`
 
+> ⚠️ **Documento superado (2026-11-28).** Este runbook planificó el cambio del `.com`, que **no se ejecutó**: Dinamo adoptó `dinamorentacar.co` y el sitio se sirve desde Vercel por ese dominio. Se conserva tal cual como registro de lo planificado; no se reescribe. Guía vigente: [`RUNBOOK_DNS_DINAMORENTACAR_CO.md`](RUNBOOK_DNS_DINAMORENTACAR_CO.md). El correo sigue en `dinamorentacar.com` y sus `MX`, SPF, DKIM y DMARC no se tocaron.
+
+
 Guía operativa para apuntar el dominio del comercio al despliegue de Vercel **sin tocar el correo**. El dominio ya está adjunto y verificado en el proyecto (`project.verified: true`); lo que falta es que el DNS público resuelva a Vercel. Todo se hace en el panel de Hostinger, sin cambiar los nameservers.
 
 > **Regla de oro:** se editan **solo** los registros `A`, `AAAA` del apex y el `CNAME` de `www`. **No se tocan** `NS`, `MX`, `TXT` (SPF, DKIM, DMARC) ni ningún registro de verificación. Si el panel ofrece «Cambiar nameservers» o «Conectar con Vercel», **no** se usa esa opción.
