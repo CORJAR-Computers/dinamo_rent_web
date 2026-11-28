@@ -1,6 +1,11 @@
 Evidencia — Sonda de contingencia P2P (QuerySession) ejecutada en Production
 ================================================================================
 
+NOTA (2026-11-28): registro literal de la ejecución del 27-nov-2026, hecha contra el
+alias dinamorentacar.com. No se reescribe. El sitio se sirve hoy desde
+https://www.dinamorentacar.co (ver docs/RUNBOOK_DNS_DINAMORENTACAR_CO.md) y el correo
+sigue en @dinamorentacar.com.
+
 Fecha de la ejecución : 2026-11-27 18:15:19 UTC (13:15 hora de Colombia)
 Proyecto              : dinamo-corjar/dinamo-rent-a-car
 Entorno               : Production (despliegue dpl_2PRM6ps31CJ4ViYzCVUJhjzMvYcz redeployado)
