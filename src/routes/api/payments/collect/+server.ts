@@ -4,6 +4,7 @@ import { isUserAdmin } from '#lib/server/adminAuth.js';
 import { COLLECT_CONCEPT_VALUES } from '#lib/data/depositCharges.js';
 import { checkCollectAmount, contractCapCOP } from '#lib/server/collectLimits.js';
 import { requestIp } from '#lib/server/clientIp.js';
+import { bumpSyncRevision } from '#lib/server/syncEvents.js';
 import {
   collectPaymentWithToken,
   classifyTokenRejection,
@@ -117,29 +118,35 @@ export const POST = async ({ request, cookies, getClientAddress }: RequestEvent)
     // el pago o duplicar el SyncLog en cada intento no aporta nada.
     if (payment.tokenStatus === 'EXPIRADO' || isTokenExpired(payment.tokenValidUntil)) {
       if (payment.tokenStatus !== 'EXPIRADO') {
-        await db.payment.update({
-          where: { id: payment.id },
-          data: {
-            tokenStatus: 'EXPIRADO',
-            p2pStatusMessage: `Token vencido el ${payment.tokenValidUntil}: requiere re-tokenización`,
-          },
-        });
-
-        await db.syncLog.create({
-          data: {
-            entity: 'PAYMENT',
-            entityId: payment.id,
-            action: 'UPDATE',
-            status: 'PENDING',
-            message: `[Token] Cobro bloqueado para reserva ${reservation.code}: token vencido el ${payment.tokenValidUntil}`,
-            payload: {
-              reservationCode: reservation.code,
-              tokenValidUntil: payment.tokenValidUntil,
+        await db.$transaction(async (txn) => {
+          await txn.payment.update({
+            where: { id: payment.id },
+            data: {
               tokenStatus: 'EXPIRADO',
-              gatewayCalled: false,
-              purpose: 'EXPIRACION',
+              p2pStatusMessage: `Token vencido el ${payment.tokenValidUntil}: requiere re-tokenización`,
             },
-          },
+          });
+
+          await txn.syncLog.create({
+            data: {
+              entity: 'PAYMENT',
+              entityId: payment.id,
+              action: 'UPDATE',
+              status: 'PENDING',
+              message: `[Token] Cobro bloqueado para reserva ${reservation.code}: token vencido el ${payment.tokenValidUntil}`,
+              payload: {
+                reservationCode: reservation.code,
+                tokenValidUntil: payment.tokenValidUntil,
+                tokenStatus: 'EXPIRADO',
+                gatewayCalled: false,
+                purpose: 'EXPIRACION',
+              },
+            },
+          });
+
+          // Fase A: el ERP debe enterarse de la expiración sin intentar cobrar.
+          // La revisión se toma en la misma transacción que el token.
+          await bumpSyncRevision(txn, reservation.id);
         });
       }
 
@@ -434,12 +441,18 @@ export const POST = async ({ request, cookies, getClientAddress }: RequestEvent)
         const invalidated = await invalidateToken(payment.token, reason);
 
         if (invalidated.ok) {
-          await db.payment.update({
-            where: { id: payment.id },
-            data: {
-              tokenStatus: 'CANCELADO',
-              p2pStatusMessage: `Token invalidado: ${reason}`,
-            },
+          await db.$transaction(async (txn) => {
+            await txn.payment.update({
+              where: { id: payment.id },
+              data: {
+                tokenStatus: 'CANCELADO',
+                p2pStatusMessage: `Token invalidado: ${reason}`,
+              },
+            });
+
+            // Fase A: un token cancelado es un evento igual que uno expirado;
+            // el ERP no debe seguir ofreciendo una tarjeta ya desvinculada.
+            await bumpSyncRevision(txn, reservation.id);
           });
         }
 
