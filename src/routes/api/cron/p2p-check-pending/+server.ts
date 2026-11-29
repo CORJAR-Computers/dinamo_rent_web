@@ -1,7 +1,6 @@
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
 import { isTokenExpired, queryPaymentSession } from '#lib/server/placetopay.js';
-import { verifySyncToken } from '#lib/server/adminAuth.js';
 import { bumpSyncRevision } from '#lib/server/syncEvents.js';
 import { isCronAuthorized } from '#lib/server/cronAuth.js';
 
