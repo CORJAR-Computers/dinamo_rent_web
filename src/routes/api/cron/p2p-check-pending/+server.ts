@@ -1,8 +1,9 @@
-import crypto from 'node:crypto';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
 import { isTokenExpired, queryPaymentSession } from '#lib/server/placetopay.js';
 import { verifySyncToken } from '#lib/server/adminAuth.js';
+import { bumpSyncRevision } from '#lib/server/syncEvents.js';
+import { isCronAuthorized } from '#lib/server/cronAuth.js';
 
 /**
  * Tarea Programada / Sonda de Contingencia (Cronjob)
@@ -11,48 +12,13 @@ import { verifySyncToken } from '#lib/server/adminAuth.js';
  *  que quedaron en estado PENDIENTE en la base de datos."
  * Frecuencia: Cada 10 minutos en certificación / Cada 24 horas en producción.
  */
-/** Comparación en tiempo constante para el bearer de la sonda. */
-function safeEqual(a: string, b: string): boolean {
-  const aBuf = Buffer.from(a, 'utf-8');
-  const bBuf = Buffer.from(b, 'utf-8');
-  if (aBuf.length !== bBuf.length) {
-    // Comparación dummy: no filtrar la longitud por diferencia de tiempos.
-    crypto.timingSafeEqual(bBuf, bBuf);
-    return false;
-  }
-  return crypto.timingSafeEqual(aBuf, bBuf);
-}
-
 export const GET: RequestHandler = async ({ request, url }) => {
   try {
     // Control de seguridad de la sonda: **siempre** hay que autorizar.
-    //
-    // Vía principal: `Authorization: Bearer $CRON_SECRET`. Vercel Cron añade
-    // esa cabecera por sí solo cuando CRON_SECRET existe en el proyecto, y es
-    // también la forma de dispararla a mano. `DESKTOP_SYNC_TOKEN` sigue
-    // valiendo para el mostrador.
-    //
-    // No se acepta el User-Agent `vercel-cron` (se puede falsificar), ni un
-    // token por defecto cuando falta el secreto, ni `?token=` en la URL (acaba
-    // en logs). Única excepción: `?test=true` fuera de producción, para probar
-    // la sonda en local sin configurar el secreto.
-    const isProduction = process.env.NODE_ENV === 'production';
-    const cronSecret = process.env.CRON_SECRET?.trim() || '';
-    const providedBearer = (request.headers.get('authorization') || '')
-      .replace(/^Bearer\s+/i, '')
-      .trim();
-    const isAuthorizedCron = Boolean(
-      cronSecret && providedBearer && safeEqual(providedBearer, cronSecret)
-    );
-    const isSyncToken = verifySyncToken(request);
-    const isLocalTestShortcut = !isProduction && url.searchParams.get('test') === 'true';
-
-    if (!isAuthorizedCron && !isSyncToken && !isLocalTestShortcut) {
-      if (isProduction && !cronSecret) {
-        console.error(
-          '[Sonda P2P] CRON_SECRET no está configurada: ejecución rechazada (fail closed).'
-        );
-      }
+    // Vía principal: `Authorization: Bearer $CRON_SECRET` (Vercel Cron la añade
+    // sola cuando existe en el proyecto); `DESKTOP_SYNC_TOKEN` sigue valiendo
+    // para el mostrador. El detalle está en `isCronAuthorized`.
+    if (!isCronAuthorized(request, url)) {
       return Response.json(
         { ok: false, error: 'No autorizado para ejecutar la sonda.' },
         { status: 401 }
@@ -87,15 +53,16 @@ export const GET: RequestHandler = async ({ request, url }) => {
       if (!isTokenExpired(payment.tokenValidUntil)) continue;
 
       try {
-        await db.$transaction([
-          db.payment.update({
+        await db.$transaction(async (txn) => {
+          await txn.payment.update({
             where: { id: payment.id },
             data: {
               tokenStatus: 'EXPIRADO',
               p2pStatusMessage: `Token vencido el ${payment.tokenValidUntil}: requiere re-tokenización`,
             },
-          }),
-          db.syncLog.create({
+          });
+
+          await txn.syncLog.create({
             data: {
               entity: 'PAYMENT',
               entityId: payment.id,
@@ -111,8 +78,13 @@ export const GET: RequestHandler = async ({ request, url }) => {
                 source: 'CRON',
               },
             },
-          }),
-        ]);
+          });
+
+          // Fase A: un token muerto también es un evento del feed. Sin esto el
+          // ERP seguiría con el token anterior (ACTIVO) hasta intentar cobrar.
+          // La revisión se toma en la MISMA transacción que el cambio de estado.
+          await bumpSyncRevision(txn, payment.reservationId);
+        });
 
         expiredTokens.push({
           code: payment.reservation.code,
@@ -163,6 +135,12 @@ export const GET: RequestHandler = async ({ request, url }) => {
                 tokenFranchise: query.tokenFranchise || query.cardBrand || payment.tokenFranchise,
               },
             });
+
+            // Fase A: si la sonda trajo un token, la reserva entra al feed con
+            // revisión nueva, tomada en la misma transacción que el token.
+            if (query.token || payment.token) {
+              await bumpSyncRevision(txn, payment.reservationId);
+            }
 
             if (newStatus === 'APROBADO') {
               await txn.reservation.update({
