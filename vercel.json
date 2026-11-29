@@ -3,7 +3,7 @@
   "crons": [
     {
       "path": "/api/cron/p2p-check-pending",
-      "schedule": "0 8 * * *"
+      "schedule": "*/10 * * * *"
     },
     {
       "path": "/api/cron/sync-feed-health",
