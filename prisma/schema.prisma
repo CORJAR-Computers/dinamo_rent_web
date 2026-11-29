@@ -73,6 +73,7 @@ enum SyncEntity {
   PAYMENT
   INSURANCE_BLOCK
   CUSTOMER
+  SYSTEM
 }
 
 enum SyncAction {
@@ -213,6 +214,13 @@ model Reservation {
   syncedAt   DateTime?
   desktopRef String?
 
+  // Cursor del feed de sincronización con el mostrador (Fase A del plan
+  // Web ↔ ERP). Es un número global y monotónico tomado de la secuencia
+  // `reservation_sync_revision_seq`, no un contador por fila: el ERP pide lo
+  // que tenga `syncRevision` mayor que su último visto y así no pierde eventos
+  // cuando dos reservas cambian en el mismo instante.
+  syncRevision Int @default(dbgenerated("nextval('reservation_sync_revision_seq'::regclass)"))
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -227,6 +235,7 @@ model Reservation {
   @@index([customerIdNumber])
   @@index([pickupDate, returnDate])
   @@index([synced])
+  @@index([syncRevision])
   @@map("reservations")
 }
 
