@@ -5,6 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * PENDIENTE, marca EXPIRADO todo token cuya `tokenValidUntil` ya pasó, con su
  * SyncLog, para que el estado no dependa de que alguien intente cobrar.
  *
+ * Fase A: ambos caminos que cambian el token (expiración y resolución de un
+ * pago pendiente) mueven `syncRevision` en la MISMA transacción, para que el
+ * ERP se entere sin intentar cobrar.
+ *
  * `isTokenExpired` es la implementación real; solo se sustituyen la base de
  * datos y la llamada HTTP a la pasarela.
  */
@@ -13,10 +17,14 @@ type Obj = Record<string, unknown>;
 
 const state = vi.hoisted(() => ({
 	candidates: [] as Obj[],
+	pending: [] as Obj[],
 	findManyArgs: [] as Obj[],
 	paymentUpdates: [] as Obj[],
+	reservationUpdates: [] as Obj[],
 	syncLogs: [] as Obj[],
-	queryCalls: [] as string[]
+	queryCalls: [] as string[],
+	txnRuns: 0,
+	query: { ok: true, status: 'PENDING', message: 'Sin veredicto' } as Obj
 }));
 
 vi.mock('#lib/server/placetopay.js', async (importOriginal) => {
@@ -25,24 +33,30 @@ vi.mock('#lib/server/placetopay.js', async (importOriginal) => {
 		...actual,
 		queryPaymentSession: async (requestId: string) => {
 			state.queryCalls.push(requestId);
-			return { ok: true, requestId, status: 'PENDING', message: 'Sin veredicto' };
+			return { ...state.query, requestId };
 		}
 	};
 });
 
-vi.mock('#lib/server/db.js', () => ({
-	db: {
+vi.mock('#lib/server/db.js', () => {
+	const db = {
 		payment: {
 			findMany: async (args: Obj) => {
 				state.findManyArgs.push(args);
 				// La primera consulta del cron es la de vigencia de tokens; la
-				// segunda, los pagos PENDIENTE (que aquí quedan vacíos).
+				// segunda, los pagos PENDIENTE.
 				const where = args.where as Obj;
-				return where.tokenValidUntil ? state.candidates : [];
+				return where.tokenValidUntil ? state.candidates : state.pending;
 			},
 			update: async (args: Obj) => {
 				state.paymentUpdates.push(args);
 				return { id: 'pay_1', ...(args.data as Obj) };
+			}
+		},
+		reservation: {
+			update: async (args: Obj) => {
+				state.reservationUpdates.push(args);
+				return { id: 'res_1', ...(args.data as Obj) };
 			}
 		},
 		syncLog: {
@@ -51,9 +65,18 @@ vi.mock('#lib/server/db.js', () => ({
 				return { id: 'log_1', ...(args.data as Obj) };
 			}
 		},
-		$transaction: async (ops: Array<Promise<unknown>>) => Promise.all(ops)
-	}
-}));
+		// `nextSyncRevision` pide la secuencia global dentro de la transacción.
+		$queryRaw: async () => [{ revision: 7 }],
+		$transaction: async (arg: unknown) => {
+			if (typeof arg === 'function') {
+				state.txnRuns += 1;
+				return (arg as (txn: unknown) => Promise<unknown>)(db);
+			}
+			return Promise.all(arg as Array<Promise<unknown>>);
+		}
+	};
+	return { db };
+});
 
 const { GET: cron } = (await import(
 	'../src/routes/api/cron/p2p-check-pending/+server.js'
@@ -76,23 +99,47 @@ function payment(overrides: Obj): Obj {
 		token: 'tok_real_9f8e7d6c',
 		tokenStatus: 'ACTIVO',
 		tokenValidUntil: '2999-12-31',
+		reservationId: 'res_1',
 		reservation: { code: 'DIN-2026-0001' },
 		...overrides
 	};
 }
 
-describe('cron diario — vigencia de tokens de garantía', () => {
-	beforeEach(() => {
-		vi.unstubAllEnvs();
-		// Entorno no productivo: `?test=true` es el atajo de prueba local.
-		vi.stubEnv('NODE_ENV', 'test');
-		state.candidates = [];
-		state.findManyArgs = [];
-		state.paymentUpdates = [];
-		state.syncLogs = [];
-		state.queryCalls = [];
-	});
+function pendingPayment(overrides: Obj = {}): Obj {
+	return {
+		id: 'pay_9',
+		status: 'PENDIENTE',
+		p2pRequestId: '999',
+		p2pStatusMessage: null,
+		cardBrand: null,
+		cardLast4: null,
+		transactionId: null,
+		token: 'tok_viejo_1234',
+		tokenStatus: 'ACTIVO',
+		tokenValidUntil: '2999-12-31',
+		tokenFranchise: null,
+		reservationId: 'res_9',
+		reservation: { code: 'DIN-2026-0002' },
+		...overrides
+	};
+}
 
+beforeEach(() => {
+	vi.unstubAllEnvs();
+	// Entorno no productivo: `?test=true` es el atajo de prueba local.
+	vi.stubEnv('NODE_ENV', 'test');
+	state.candidates = [];
+	state.pending = [];
+	state.findManyArgs = [];
+	state.paymentUpdates = [];
+	state.reservationUpdates = [];
+	state.syncLogs = [];
+	state.queryCalls = [];
+	state.txnRuns = 0;
+	state.query = { ok: true, status: 'PENDING', message: 'Sin veredicto' };
+});
+
+describe('cron diario — vigencia de tokens de garantía', () => {
 	it('marca EXPIRADO un token vencido y registra el SyncLog sin llamar a la pasarela', async () => {
 		state.candidates = [
 			payment({ tokenValidUntil: '2020-01-31' }),
@@ -128,6 +175,35 @@ describe('cron diario — vigencia de tokens de garantía', () => {
 
 		// Nada sale hacia PlacetoPay: la vigencia no es un veredicto del emisor.
 		expect(state.queryCalls).toHaveLength(0);
+
+		// Y el ERP se entera: la reserva entra al feed con revisión nueva.
+		expect(state.reservationUpdates).toHaveLength(1);
+		expect(state.reservationUpdates[0]).toMatchObject({
+			where: { id: 'res_1' },
+			data: { syncRevision: 7 }
+		});
+	});
+
+	it('escribe el estado del token y el evento en la MISMA transacción', async () => {
+		state.candidates = [payment({ tokenValidUntil: '2020-01-31' })];
+
+		await run();
+
+		// Un único callback transaccional: token, SyncLog y revisión juntos.
+		expect(state.txnRuns).toBe(1);
+		expect(state.paymentUpdates).toHaveLength(1);
+		expect(state.syncLogs).toHaveLength(1);
+		expect(state.reservationUpdates).toHaveLength(1);
+	});
+
+	it('un token todavía vigente no mueve el cursor del feed', async () => {
+		state.candidates = [payment({ tokenValidUntil: '2999-12-31' })];
+
+		await run();
+
+		expect(state.txnRuns).toBe(0);
+		expect(state.paymentUpdates).toHaveLength(0);
+		expect(state.reservationUpdates).toHaveLength(0);
 	});
 
 	it('no toca tokens ya EXPIRADO o CANCELADO (quedan fuera de la consulta)', async () => {
@@ -159,16 +235,51 @@ describe('cron diario — vigencia de tokens de garantía', () => {
 	});
 });
 
-describe('cron diario — autorización de la sonda', () => {
-	beforeEach(() => {
-		vi.unstubAllEnvs();
-		state.candidates = [];
-		state.findManyArgs = [];
-		state.paymentUpdates = [];
-		state.syncLogs = [];
-		state.queryCalls = [];
+describe('cron diario — resolución de pagos PENDIENTE', () => {
+	it('al resolver un pago con token, la reserva entra al feed con revisión nueva', async () => {
+		state.pending = [pendingPayment()];
+		state.query = {
+			ok: true,
+			status: 'APPROVED',
+			message: 'Aprobada',
+			token: 'tok_nuevo_1234'
+		};
+
+		const res = await run();
+		const body = (await res.json()) as Obj;
+
+		expect(res.status).toBe(200);
+		expect(body.results).toEqual([
+			{
+				code: 'DIN-2026-0002',
+				requestId: '999',
+				previousStatus: 'PENDIENTE',
+				newStatus: 'APROBADO'
+			}
+		]);
+
+		// Estado y evento, ambos dentro de la misma transacción.
+		expect(state.txnRuns).toBe(1);
+		expect(state.reservationUpdates).toEqual([
+			expect.objectContaining({ where: { id: 'res_9' }, data: { syncRevision: 7 } }),
+			expect.objectContaining({ where: { id: 'res_9' }, data: { status: 'PAGADA' } })
+		]);
 	});
 
+	it('un pago resuelto sin token no mueve el cursor del feed', async () => {
+		state.pending = [pendingPayment({ token: null })];
+		state.query = { ok: true, status: 'REJECTED', message: 'Rechazada' };
+
+		const res = await run();
+
+		expect(res.status).toBe(200);
+		expect(state.paymentUpdates).toHaveLength(1);
+		expect(state.reservationUpdates).toHaveLength(0);
+		expect(state.txnRuns).toBe(1);
+	});
+});
+
+describe('cron diario — autorización de la sonda', () => {
 	it('en producción exige autorización aunque llegue ?test=true', async () => {
 		vi.stubEnv('NODE_ENV', 'production');
 		vi.stubEnv('CRON_SECRET', 'secreto-real');

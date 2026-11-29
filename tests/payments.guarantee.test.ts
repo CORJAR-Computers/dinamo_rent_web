@@ -27,7 +27,9 @@ const state = vi.hoisted(() => ({
 	chargeUpdates: [] as Obj[],
 	findManyArgs: [] as Obj[],
 	paymentUpdates: [] as Obj[],
-	syncLogs: [] as Obj[]
+	reservationUpdates: [] as Obj[],
+	syncLogs: [] as Obj[],
+	txnRuns: 0
 }));
 
 vi.mock('#lib/server/adminAuth.js', () => ({
@@ -54,7 +56,13 @@ vi.mock('#lib/server/db.js', () => {
 	const written = (args: Obj, id: string) => ({ id, ...(args.data as Obj) });
 
 	const db = {
-		reservation: { findUnique: async () => state.reservation },
+		reservation: {
+			findUnique: async () => state.reservation,
+			update: async (args: Obj) => {
+				state.reservationUpdates.push(args);
+				return written(args, 'res_1');
+			}
+		},
 		depositCharge: {
 			create: async (args: Obj) => {
 				state.chargeCreates.push(args);
@@ -91,9 +99,16 @@ vi.mock('#lib/server/db.js', () => {
 		},
 		// Lock asesor de la transacción: no devuelve filas ni escribe nada.
 		$executeRaw: async () => 0,
+		// `nextSyncRevision` pide la secuencia global dentro de la transacción.
+		$queryRaw: async () => [{ revision: 11 }],
 		// Prisma acepta un array de operaciones o un callback transaccional.
-		$transaction: async (arg: unknown) =>
-			typeof arg === 'function' ? (arg as (txn: unknown) => Promise<unknown>)(db) : Promise.all(arg as Array<Promise<unknown>>)
+		$transaction: async (arg: unknown) => {
+			if (typeof arg === 'function') {
+				state.txnRuns += 1;
+				return (arg as (txn: unknown) => Promise<unknown>)(db);
+			}
+			return Promise.all(arg as Array<Promise<unknown>>);
+		}
 	};
 
 	return { db };
@@ -196,7 +211,9 @@ beforeEach(() => {
 	state.chargeUpdates.length = 0;
 	state.findManyArgs.length = 0;
 	state.paymentUpdates.length = 0;
+	state.reservationUpdates.length = 0;
 	state.syncLogs.length = 0;
+	state.txnRuns = 0;
 	state.recentCharges = [];
 	state.chargedAmounts = [];
 	state.reservation = reservationFixture();
@@ -256,6 +273,11 @@ describe('POST /api/payments/collect — 402 con intentos', () => {
 			{ token: 'tok_real_9f8e7d6c', reason: '3 intentos de cobro rechazados consecutivamente' }
 		]);
 		expect(state.paymentUpdates[0]).toMatchObject({ data: { tokenStatus: 'CANCELADO' } });
+		// Un token cancelado también es evento: el ERP no debe seguir ofreciéndolo.
+		expect(state.reservationUpdates[0]).toMatchObject({
+			where: { id: 'res_1' },
+			data: { syncRevision: 11 }
+		});
 
 		const mensajes = state.syncLogs.map((log) => String((log.data as Obj).message));
 		expect(mensajes.some((mensaje) => mensaje.includes('[Token]'))).toBe(true);
@@ -268,6 +290,7 @@ describe('POST /api/payments/collect — 402 con intentos', () => {
 		expect(body.tokenInvalidation).toMatchObject({ applied: true, reason: 'Tarjeta vencida' });
 		expect(state.invalidateCalls).toHaveLength(1);
 		expect(state.paymentUpdates[0]).toMatchObject({ data: { tokenStatus: 'CANCELADO' } });
+		expect(state.reservationUpdates[0]).toMatchObject({ data: { syncRevision: 11 } });
 	});
 
 	it('si la pasarela no confirma la invalidación no marca el token como cancelado', async () => {
@@ -278,6 +301,8 @@ describe('POST /api/payments/collect — 402 con intentos', () => {
 		expect(body.tokenInvalidation?.applied).toBe(false);
 		expect(body.error).toContain('No fue posible invalidar el token');
 		expect(state.paymentUpdates).toHaveLength(0);
+		// Sin cambio de estado no hay evento: el feed no debe despertar al ERP.
+		expect(state.reservationUpdates).toHaveLength(0);
 	});
 });
 
@@ -382,6 +407,13 @@ describe('POST /api/payments/collect — vigencia del token', () => {
 		expect(state.chargeCreates).toHaveLength(0);
 		expect(state.invalidateCalls).toHaveLength(0);
 		expect(state.paymentUpdates[0]).toMatchObject({ data: { tokenStatus: 'EXPIRADO' } });
+		// El ERP debe enterarse de la expiración sin intentar cobrar: revisión
+		// nueva en la misma transacción que el token.
+		expect(state.txnRuns).toBe(1);
+		expect(state.reservationUpdates[0]).toMatchObject({
+			where: { id: 'res_1' },
+			data: { syncRevision: 11 }
+		});
 
 		const log = state.syncLogs[0].data as Obj;
 		expect(String(log.message)).toContain('token vencido');
@@ -450,6 +482,7 @@ describe('POST /api/payments/collect — vigencia del token', () => {
 		expect(state.collectCalls).toHaveLength(0);
 		expect(state.chargeCreates).toHaveLength(0);
 		expect(state.paymentUpdates).toHaveLength(0);
+		expect(state.reservationUpdates).toHaveLength(0);
 		expect(state.syncLogs).toHaveLength(0);
 	});
 
@@ -486,6 +519,13 @@ describe('POST /api/payments/token/invalidate', () => {
 			{ token: 'tok_real_9f8e7d6c', reason: 'Fin de contrato' }
 		]);
 		expect(state.paymentUpdates[0]).toMatchObject({ data: { tokenStatus: 'CANCELADO' } });
+		// Fase A: la invalidación entra al feed en la misma transacción, para que
+		// el mostrador no siga ofreciendo una tarjeta ya desvinculada.
+		expect(state.txnRuns).toBe(1);
+		expect(state.reservationUpdates[0]).toMatchObject({
+			where: { id: 'res_1' },
+			data: { syncRevision: 11 }
+		});
 
 		const log = state.syncLogs[0].data as Obj;
 		expect(log).toMatchObject({ status: 'PENDING' });
@@ -513,6 +553,8 @@ describe('POST /api/payments/token/invalidate', () => {
 
 		expect(res.status).toBe(502);
 		expect(state.paymentUpdates).toHaveLength(0);
+		// Sin cambio de token no hay evento: el feed no debe despertar al ERP.
+		expect(state.reservationUpdates).toHaveLength(0);
 		const log = state.syncLogs[0].data as Obj;
 		expect(log).toMatchObject({ status: 'FAILED' });
 		expect(String(log.message)).toContain('Servicio no disponible');
