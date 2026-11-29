@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
 	isAdmin: false,
 	query: {} as Obj,
 	upserts: [] as Obj[],
+	reservationUpdates: [] as Obj[],
 	syncLogs: [] as Obj[],
 	session: null as { requestId: string; createdAt: Date } | null,
 	payment: { id: 'pay_1', token: null as string | null, updatedAt: new Date(0) },
@@ -30,15 +31,19 @@ vi.mock('#lib/server/placetopay.js', () => ({
 	}
 }));
 
-vi.mock('#lib/server/db.js', () => ({
-	db: {
+vi.mock('#lib/server/db.js', () => {
+	const db = {
 		reservation: {
 			findUnique: async () => ({
 				id: 'res_1',
 				code: 'DIN-2026-0001',
 				totalAmount: 190400,
 				payment: state.payment
-			})
+			}),
+			update: async (args: Obj) => {
+				state.reservationUpdates.push(args);
+				return { id: 'res_1', ...(args.data as Obj) };
+			}
 		},
 		payment: {
 			upsert: async (args: Obj) => {
@@ -84,9 +89,17 @@ vi.mock('#lib/server/db.js', () => ({
 				state.syncLogs.push(args);
 				return args;
 			}
-		}
-	}
-}));
+		},
+		// `nextSyncRevision` pide la secuencia global dentro de la transacción.
+		$queryRaw: async () => [{ revision: 7 }],
+		$transaction: async (arg: unknown) =>
+			typeof arg === 'function'
+				? (arg as (txn: unknown) => Promise<unknown>)(db)
+				: Promise.all(arg as Array<Promise<unknown>>)
+	};
+
+	return { db };
+});
 
 const { GET } = await import(
 	'../src/routes/api/payments/token/resubscribe/return/+server.js'
@@ -122,6 +135,7 @@ async function callAndCatch(
 beforeEach(() => {
 	state.isAdmin = true;
 	state.upserts.length = 0;
+	state.reservationUpdates.length = 0;
 	state.syncLogs.length = 0;
 	state.queried.length = 0;
 	state.sessions = null;
@@ -172,6 +186,11 @@ describe('GET /api/payments/token/resubscribe/return', () => {
 		expect(upsert.update).not.toHaveProperty('status');
 		expect(upsert.create.status).toBe('PENDIENTE');
 
+		// Fase A: la tarjeta nueva entra al feed en la misma transacción que el token.
+		expect(state.reservationUpdates).toEqual([
+			{ where: { id: 'res_1' }, data: { syncRevision: 7 } }
+		]);
+
 		const log = state.syncLogs[0]?.data as Obj;
 		expect(String(log.message)).toContain('Tarjeta de garantía actualizada');
 		expect(log).toMatchObject({ status: 'PENDING' });
@@ -185,6 +204,7 @@ describe('GET /api/payments/token/resubscribe/return', () => {
 		expect(redirect.status).toBe(303);
 		expect(redirect.location).toContain('token=error');
 		expect(state.upserts).toHaveLength(0);
+		expect(state.reservationUpdates).toHaveLength(0);
 		expect(state.syncLogs).toHaveLength(0);
 	});
 

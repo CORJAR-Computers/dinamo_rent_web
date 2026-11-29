@@ -48,7 +48,9 @@ vi.mock('#lib/server/db.js', () => ({
 						return args;
 					}
 				},
-				syncLog: { create: async () => ({}) }
+				syncLog: { create: async () => ({}) },
+				// Secuencia del cursor de sincronización (Fase A).
+				$queryRaw: async () => [{ revision: 7 }]
 			})
 	}
 }));
@@ -291,7 +293,12 @@ describe('webhook PlacetoPay: tokenización sin cobro', () => {
 		const body = (await response.json()) as { tokenUpdated?: boolean };
 		expect(body.tokenUpdated).toBe(true);
 		expect(dbState.paymentUpdates).toHaveLength(1);
-		expect(dbState.reservationUpdates).toHaveLength(0);
+		// Fase A: la re-tokenización también es un evento para el mostrador,
+		// pero no toca el estado de la reserva.
+		expect(dbState.reservationUpdates).toHaveLength(1);
+		expect(
+			(dbState.reservationUpdates[0] as { data: Record<string, unknown> }).data
+		).toEqual({ syncRevision: expect.any(Number) });
 
 		const update = dbState.paymentUpdates[0] as { data: Record<string, unknown> };
 		expect(update.data.token).toBe('tok_nuevo_12345678');
@@ -406,5 +413,51 @@ describe('webhook PlacetoPay: pago normal con suscripción', () => {
 		expect((dbState.reservationUpdates[0] as { data: Record<string, unknown> }).data).toMatchObject({
 			status: 'PAGADA'
 		});
+	});
+});
+
+describe('webhook PlacetoPay: evento de sincronización (Fase A)', () => {
+	it('escribe la revisión junto al token en la misma transacción', async () => {
+		queryState.result = {
+			ok: true,
+			status: 'APPROVED',
+			message: 'Aprobada',
+			authorization: 'AUTH-123',
+			token: 'tok_real_123',
+			tokenStatus: 'ACTIVO'
+		};
+
+		const response = await webhook({
+			requestId: REQUEST_ID,
+			status: { status: 'APPROVED', date: STATUS_DATE },
+			signature: sign(REQUEST_ID, 'APPROVED', STATUS_DATE)
+		});
+
+		expect(response.status).toBe(200);
+		expect(dbState.reservationUpdates).toHaveLength(1);
+		expect(
+			(dbState.reservationUpdates[0] as { data: Record<string, unknown> }).data
+		).toMatchObject({ status: 'PAGADA', syncRevision: 7 });
+	});
+
+	it('un pago aprobado sin token no emite evento ni mueve la revisión', async () => {
+		queryState.result = {
+			ok: true,
+			status: 'APPROVED',
+			message: 'Aprobada',
+			authorization: 'AUTH-123'
+		};
+
+		const response = await webhook({
+			requestId: REQUEST_ID,
+			status: { status: 'APPROVED', date: STATUS_DATE },
+			signature: sign(REQUEST_ID, 'APPROVED', STATUS_DATE)
+		});
+
+		expect(response.status).toBe(200);
+		expect(dbState.reservationUpdates).toHaveLength(1);
+		const data = (dbState.reservationUpdates[0] as { data: Record<string, unknown> }).data;
+		expect(data.status).toBe('PAGADA');
+		expect(data.syncRevision).toBeUndefined();
 	});
 });
