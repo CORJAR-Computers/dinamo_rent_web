@@ -37,6 +37,7 @@ El proyecto ya vive en la cuenta de Dinamo (**team `Dinamo-Corjar`, plan pro**) 
 - [x] **DNS apuntando a Vercel**: ✅ resuelto el 28-nov-2026 sobre `dinamorentacar.co` (ver [`RUNBOOK_DNS_DINAMORENTACAR_CO.md`](RUNBOOK_DNS_DINAMORENTACAR_CO.md)); el `.com` se queda con su correo. Enunciado original del plan: apex `A 216.198.79.1` y `A 64.29.17.1`; `www CNAME e3afc53ed41a68b1.vercel-dns-017.com`; sin tocar NS, MX ni SPF. Mientras el DNS siga en Hostinger, el `returnUrl` del checkout se arma con el origen de la petición y saldría `*.vercel.app`, no el dominio del comercio. Guía detallada de la edición en Hostinger, verificación y rollback: [`RUNBOOK_CAMBIO_DNS_HOSTINGER_VERCEL.md`](RUNBOOK_CAMBIO_DNS_HOSTINGER_VERCEL.md).
 - [ ] **URL de notificación registrada en la cuenta de producción de Evertec**: `https://www.dinamorentacar.co/api/webhooks/placetopay`.
 - [ ] `P2P_ENV=prod` + credenciales productivas: es el propio corte (§4).
+- [ ] **Migración de la Fase A aplicada antes del redeploy del corte**: `npx prisma migrate deploy` (migraciones `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). El build de Vercel no migra; sin ella, webhook, sonda, cobro y feed responden 500 al escribir `syncRevision`. Verificación SQL y rollback en [`RUNBOOK_FASE_A_SYNC_ERP.md`](RUNBOOK_FASE_A_SYNC_ERP.md).
 
 ---
 
