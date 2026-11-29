@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { db } from '#lib/server/db.js';
 import { queryPaymentSession } from '#lib/server/placetopay.js';
 import { revokeReplacedToken } from '#lib/server/tokenReplacement.js';
+import { bumpSyncRevision, nextSyncRevision } from '#lib/server/syncEvents.js';
 
 /**
  * Webhook de Notificación para Evertec PlacetoPay.
@@ -147,17 +148,24 @@ export const POST: RequestHandler = async ({ request }) => {
 
       const previousToken = payment.token;
 
-      await db.payment.update({
-        where: { id: payment.id },
-        data: {
-          token: query.token,
-          tokenStatus: 'ACTIVO',
-          tokenValidUntil: query.tokenValidUntil || payment.tokenValidUntil,
-          tokenFranchise: query.tokenFranchise || query.cardBrand || payment.tokenFranchise,
-          cardBrand: query.cardBrand || payment.cardBrand,
-          cardLast4: query.cardLast4 || payment.cardLast4,
-          p2pStatusMessage: 'Tarjeta de garantía actualizada mediante tokenización sin cobro',
-        },
+      // Fase A: el token y su evento viajan en la misma transacción. Si la
+      // revisión no se puede tomar, no se guarda el token: el ERP nunca ve un
+      // token sin evento, ni un evento sin token.
+      await db.$transaction(async (txn) => {
+        await txn.payment.update({
+          where: { id: payment.id },
+          data: {
+            token: query.token,
+            tokenStatus: 'ACTIVO',
+            tokenValidUntil: query.tokenValidUntil || payment.tokenValidUntil,
+            tokenFranchise: query.tokenFranchise || query.cardBrand || payment.tokenFranchise,
+            cardBrand: query.cardBrand || payment.cardBrand,
+            cardLast4: query.cardLast4 || payment.cardLast4,
+            p2pStatusMessage: 'Tarjeta de garantía actualizada mediante tokenización sin cobro',
+          },
+        });
+
+        await bumpSyncRevision(txn, payment.reservationId);
       });
 
       // El token anterior no puede quedar vivo en la pasarela: el webhook puede
@@ -255,12 +263,26 @@ export const POST: RequestHandler = async ({ request }) => {
         },
       });
 
-      if (finalPaymentStatus === 'APROBADO') {
+      // Fase A: el token de garantía es el evento que espera el mostrador. La
+      // revisión se toma dentro de esta misma transacción, así que el ERP nunca
+      // ve un token sin evento ni un evento sin token. Un pago sin token no
+      // mueve el cursor: solo se actualiza el estado de la reserva.
+      //
+      // Aquí no se usa `bumpSyncRevision` a propósito: el estado y la revisión
+      // se componen en un único UPDATE, no en dos sobre la misma fila.
+      const tokenAfterUpdate = query.token || payment.token;
+      const reservationData: { status?: 'PAGADA'; syncRevision?: number } = {};
+      if (finalPaymentStatus === 'APROBADO') reservationData.status = 'PAGADA';
+      if (tokenAfterUpdate) reservationData.syncRevision = await nextSyncRevision(txn);
+
+      if (Object.keys(reservationData).length > 0) {
         await txn.reservation.update({
           where: { id: payment.reservationId },
-          data: { status: 'PAGADA' },
+          data: reservationData,
         });
+      }
 
+      if (finalPaymentStatus === 'APROBADO') {
         await txn.syncLog.create({
           data: {
             entity: 'PAYMENT',
