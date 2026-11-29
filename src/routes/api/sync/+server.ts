@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
 import { verifySyncToken, isUserAdmin } from '#lib/server/adminAuth.js';
+import { OPERATIONAL_STATUSES } from '#lib/server/syncEvents.js';
 
 export const GET: RequestHandler = async ({ url, request, cookies }) => {
   // Verificación estricta de autorización para sincronización o panel administrativo
@@ -57,7 +58,7 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
       const pendingReservations = await db.reservation.findMany({
         where: {
           synced: false,
-          status: { in: ['CONFIRMADA', 'PAGADA', 'PENDIENTE'] },
+          status: { in: [...OPERATIONAL_STATUSES] },
         },
         include: {
           vehicle: true,
