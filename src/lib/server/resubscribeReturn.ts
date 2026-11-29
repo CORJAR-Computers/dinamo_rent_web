@@ -1,5 +1,6 @@
 import type { Prisma } from '#generated/client.js';
 import { db } from '#lib/server/db.js';
+import { bumpSyncRevision } from '#lib/server/syncEvents.js';
 import { queryPaymentSession } from '#lib/server/placetopay.js';
 import { revokeReplacedToken } from '#lib/server/tokenReplacement.js';
 
@@ -92,32 +93,39 @@ export async function completeResubscribeReturn(input: {
   const token = query.token;
   const tokenFranchise = query.tokenFranchise || query.cardBrand || null;
 
-  await db.payment.upsert({
-    where: { reservationId: reservation.id },
-    create: {
-      reservationId: reservation.id,
-      amount: reservation.totalAmount,
-      status: 'PENDIENTE',
-      gateway: 'PLACETOPAY',
-      p2pStatusMessage:
-        'Tarjeta de garantía registrada sin cobro inicial (tokenización administrativa)',
-      cardBrand: query.cardBrand || '',
-      cardLast4: query.cardLast4 || '',
-      token,
-      tokenStatus: 'ACTIVO',
-      tokenValidUntil: query.tokenValidUntil || null,
-      tokenFranchise,
-    },
-    update: {
-      // Solo se reemplaza el instrumento; el estado del pago original no cambia.
-      cardBrand: query.cardBrand || undefined,
-      cardLast4: query.cardLast4 || undefined,
-      token,
-      tokenStatus: 'ACTIVO',
-      tokenValidUntil: query.tokenValidUntil || undefined,
-      tokenFranchise: tokenFranchise ?? undefined,
-      p2pStatusMessage: 'Tarjeta de garantía actualizada mediante tokenización sin cobro',
-    },
+  // Fase A: el token y su evento viajan en la misma transacción. Si la revisión
+  // no se puede tomar, no se guarda el token: el mostrador nunca ve un token sin
+  // evento ni un evento sin token.
+  await db.$transaction(async (txn) => {
+    await txn.payment.upsert({
+      where: { reservationId: reservation.id },
+      create: {
+        reservationId: reservation.id,
+        amount: reservation.totalAmount,
+        status: 'PENDIENTE',
+        gateway: 'PLACETOPAY',
+        p2pStatusMessage:
+          'Tarjeta de garantía registrada sin cobro inicial (tokenización administrativa)',
+        cardBrand: query.cardBrand || '',
+        cardLast4: query.cardLast4 || '',
+        token,
+        tokenStatus: 'ACTIVO',
+        tokenValidUntil: query.tokenValidUntil || null,
+        tokenFranchise,
+      },
+      update: {
+        // Solo se reemplaza el instrumento; el estado del pago original no cambia.
+        cardBrand: query.cardBrand || undefined,
+        cardLast4: query.cardLast4 || undefined,
+        token,
+        tokenStatus: 'ACTIVO',
+        tokenValidUntil: query.tokenValidUntil || undefined,
+        tokenFranchise: tokenFranchise ?? undefined,
+        p2pStatusMessage: 'Tarjeta de garantía actualizada mediante tokenización sin cobro',
+      },
+    });
+
+    await bumpSyncRevision(txn, reservation.id);
   });
 
   // Guardar el token nuevo no invalida el anterior en la pasarela: sin esta

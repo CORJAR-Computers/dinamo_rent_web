@@ -2,6 +2,7 @@ import { type RequestEvent } from '@sveltejs/kit';
 import { db } from '#lib/server/db.js';
 import { isUserAdmin } from '#lib/server/adminAuth.js';
 import { invalidateToken } from '#lib/server/placetopay.js';
+import { bumpSyncRevision } from '#lib/server/syncEvents.js';
 
 const DEFAULT_REASON = 'Cancelación de suscripción solicitada por administración';
 
@@ -82,15 +83,16 @@ export const POST = async ({ request, cookies }: RequestEvent) => {
 			);
 		}
 
-		await db.$transaction([
-			db.payment.update({
+		await db.$transaction(async (txn) => {
+			await txn.payment.update({
 				where: { id: payment.id },
 				data: {
 					tokenStatus: 'CANCELADO',
 					p2pStatusMessage: `Token invalidado: ${reason}`,
 				},
-			}),
-			db.syncLog.create({
+			});
+
+			await txn.syncLog.create({
 				data: {
 					entity: 'PAYMENT',
 					entityId: payment.id,
@@ -104,8 +106,13 @@ export const POST = async ({ request, cookies }: RequestEvent) => {
 						gatewayMessage: result.message,
 					},
 				},
-			}),
-		]);
+			});
+
+			// Fase A: un token cancelado es un evento igual que uno expirado. Sin
+			// esto el mostrador sigue viendo una tarjeta que ya no existe. La
+			// revisión se toma en la misma transacción que el cambio de estado.
+			await bumpSyncRevision(txn, reservation.id);
+		});
 
 		return Response.json({
 			ok: true,
