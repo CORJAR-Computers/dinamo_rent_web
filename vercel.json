@@ -4,6 +4,10 @@
     {
       "path": "/api/cron/p2p-check-pending",
       "schedule": "0 8 * * *"
+    },
+    {
+      "path": "/api/cron/sync-feed-health",
+      "schedule": "0 7 * * *"
     }
   ]
 }
