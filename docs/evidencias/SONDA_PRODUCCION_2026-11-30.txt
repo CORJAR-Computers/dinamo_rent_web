@@ -1,0 +1,102 @@
+Evidencia — Sonda de contingencia P2P (QuerySession) en Production:
+            dominio nuevo y programación vigente
+================================================================================
+
+Fecha de la captura  : 2026-11-30 03:53 UTC (22:53 del 29-nov en Colombia)
+Proyecto             : dinamo-corjar/dinamo-rent-a-car
+Entorno              : Production
+Dominio              : https://www.dinamorentacar.co  (el apex responde 308 al www)
+Último despliegue    : 03b7f8b — check de Vercel en "success" el 2026-11-30 00:39 UTC
+Endpoint             : GET /api/cron/p2p-check-pending
+Programación vigente : bloque "crons" de vercel.json en main (commit 4256d88, 29-nov):
+                         /api/cron/p2p-check-pending   "*/10 * * * *"   cada 10 minutos
+                         /api/cron/sync-feed-health    "0 7 * * *"      diaria, 07:00 UTC
+Autorización         : Authorization: Bearer $CRON_SECRET (valor no incluido)
+
+SUPERA A: docs/evidencias/SONDA_200_PRODUCCION_2026-11-27.txt
+
+  Aquel registro se tomó contra el alias dinamorentacar.com y con la programación
+  diaria "0 8 * * *", que era la vigente entonces (commit 9a8cd38, 17-nov). El
+  29-nov, al pasar el proyecto a plan Pro (commit 4256d88), la sonda quedó cada 10
+  minutos y se añadió la comprobación diaria de la salud del feed. El registro del
+  27-nov no se reescribe: queda como histórico de lo que se ejecutó ese día.
+
+--------------------------------------------------------------------------------
+1) Apex: redirige al www (por eso la URL se registra con www)
+--------------------------------------------------------------------------------
+$ curl -i https://dinamorentacar.co/api/cron/p2p-check-pending
+
+HTTP/1.1 308 Permanent Redirect
+Cache-Control: public, max-age=0, must-revalidate
+Content-Type: text/plain
+Date: Mon, 30 Nov 2026 03:53:32 GMT
+Location: https://www.dinamorentacar.co/api/cron/p2p-check-pending
+Refresh: 0;url=https://www.dinamorentacar.co/api/cron/p2p-check-pending
+
+--------------------------------------------------------------------------------
+2) Petición SIN credenciales en el dominio nuevo — se rechaza (fail closed)
+--------------------------------------------------------------------------------
+$ curl -i https://www.dinamorentacar.co/api/cron/p2p-check-pending
+
+HTTP/1.1 401 Unauthorized
+Age: 0
+Cache-Control: public, max-age=0, must-revalidate
+Content-Type: application/json
+Date: Mon, 30 Nov 2026 03:53:32 GMT
+Server: Vercel
+Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+X-Vercel-Cache: MISS
+X-Vercel-Id: iad1::iad1::kwr4g-1796010812068-9a5d192a7173
+
+{"ok":false,"error":"No autorizado para ejecutar la sonda."}
+
+(La Content-Security-Policy y las cabeceras Permissions-Policy y Referrer-Policy
+venían en la respuesta y se omiten aquí solo por longitud; el resto es literal.)
+
+--------------------------------------------------------------------------------
+3) Segunda tarea programada — misma autorización, también fail closed
+--------------------------------------------------------------------------------
+$ curl -i https://www.dinamorentacar.co/api/cron/sync-feed-health
+
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+Date: Mon, 30 Nov 2026 03:53:33 GMT
+Server: Vercel
+
+{"ok":false,"error":"No autorizado para ejecutar la comprobación."}
+
+--------------------------------------------------------------------------------
+Lectura del resultado
+--------------------------------------------------------------------------------
+- La sonda vive en el dominio nuevo y la sirve Vercel: la respuesta 401 es del
+  propio endpoint, no de un sitio ajeno ni de una redirección.
+- Fail closed comprobado: sin la cabecera Authorization responde 401 y no ejecuta
+  nada, tanto en la conciliación P2P como en la comprobación de salud del feed.
+- El apex responde 308 hacia el www. Cualquier URL registrada sin www (webhook,
+  sonda) pasa por esa redirección.
+
+--------------------------------------------------------------------------------
+Lo que falta para la captura definitiva (la que va a Evertec)
+--------------------------------------------------------------------------------
+1. Ejecutar la sonda con el bearer, desde una máquina con el CRON_SECRET del
+   proyecto en Production:
+
+     curl -i -H "Authorization: Bearer $CRON_SECRET" \
+       https://www.dinamorentacar.co/api/cron/p2p-check-pending
+
+   y pegar aquí la salida completa (cabeceras + JSON), como se hizo el 27-nov.
+
+2. Hacerlo cuando P2P_ENV valga "prod" y estén cargadas P2P_LOGIN y P2P_TRAN_KEY
+   productivas. Con P2P_ENV=test la corrida prueba el sandbox, no la pasarela de
+   producción, y no sirve como evidencia de corte.
+
+3. Si ese día hay una transacción PENDIENTE, processedCount será mayor que 0 y la
+   corrida habrá ejercido el recorrido real de QuerySession. Con processedCount:0
+   el recorrido no se ejerció: es un resultado válido, pero no demuestra la
+   llamada a la pasarela.
+
+Estado: la captura con 200 en el dominio nuevo todavía no existe. Este archivo
+documenta lo que sí está verificado hoy (dominio, despliegue, fail closed y
+programación real) y no debe presentarse a Evertec como la captura de la sonda.
