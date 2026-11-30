@@ -24,6 +24,10 @@ const state = vi.hoisted(() => ({
 	syncLogs: [] as Obj[],
 	queryCalls: [] as string[],
 	txnRuns: 0,
+	// Reloj y coste por consulta: permiten ejercitar el corte por presupuesto
+	// sin esperar 45 s reales.
+	clock: 0,
+	queryCostMs: 0,
 	query: { ok: true, status: 'PENDING', message: 'Sin veredicto' } as Obj
 }));
 
@@ -33,6 +37,7 @@ vi.mock('#lib/server/placetopay.js', async (importOriginal) => {
 		...actual,
 		queryPaymentSession: async (requestId: string) => {
 			state.queryCalls.push(requestId);
+			state.clock += state.queryCostMs;
 			return { ...state.query, requestId };
 		}
 	};
@@ -125,6 +130,7 @@ function pendingPayment(overrides: Obj = {}): Obj {
 }
 
 beforeEach(() => {
+	vi.restoreAllMocks();
 	vi.unstubAllEnvs();
 	// Entorno no productivo: `?test=true` es el atajo de prueba local.
 	vi.stubEnv('NODE_ENV', 'test');
@@ -136,6 +142,8 @@ beforeEach(() => {
 	state.syncLogs = [];
 	state.queryCalls = [];
 	state.txnRuns = 0;
+	state.clock = 0;
+	state.queryCostMs = 0;
 	state.query = { ok: true, status: 'PENDING', message: 'Sin veredicto' };
 });
 
@@ -276,6 +284,49 @@ describe('cron diario — resolución de pagos PENDIENTE', () => {
 		expect(state.paymentUpdates).toHaveLength(1);
 		expect(state.reservationUpdates).toHaveLength(0);
 		expect(state.txnRuns).toBe(1);
+	});
+
+	it('consulta de pendientes: lote amplio y orden determinista', async () => {
+		state.pending = [pendingPayment()];
+
+		await run();
+
+		const pendingArgs = state.findManyArgs.find(
+			(args) => !(args.where as Obj).tokenValidUntil
+		) as Obj | undefined;
+		// Un barrido diario tiene que caber un backlog real, no los 20 de antes.
+		expect(pendingArgs?.take).toBe(200);
+		// Más viejo primero, `id` como desempate: al cortar por presupuesto el
+		// diferido no cambia de una corrida a otra.
+		expect(pendingArgs?.orderBy).toEqual([{ createdAt: 'asc' }, { id: 'asc' }]);
+	});
+
+	it('al agotarse el presupuesto corta y deferredCount refleja lo no procesado', async () => {
+		// 25 pendientes y 10 s por consulta: entran cinco y los otros veinte
+		// esperan a la corrida siguiente. El reloj es simulado porque el tope
+		// real son 45 s.
+		state.pending = Array.from({ length: 25 }, (_, i) =>
+			pendingPayment({
+				id: `pay_${i}`,
+				p2pRequestId: String(2000 + i),
+				reservation: { code: `DIN-2026-00${10 + i}` }
+			})
+		);
+		state.query = { ok: true, status: 'PENDING', message: 'Sin veredicto' };
+		state.queryCostMs = 10_000;
+		vi.spyOn(Date, 'now').mockImplementation(() => state.clock);
+
+		const res = await run();
+		const body = (await res.json()) as Obj;
+
+		expect(res.status).toBe(200);
+		// 0 s, 10 s, 20 s, 30 s y 40 s caben; en 50 s se corta.
+		expect(state.queryCalls).toEqual(['2000', '2001', '2002', '2003', '2004']);
+		expect(body.processedCount).toBe(5);
+		expect(body.deferredCount).toBe(20);
+		// Lo diferido no se consulta ni se escribe: simplemente espera.
+		expect(body.results).toHaveLength(5);
+		expect(state.paymentUpdates).toHaveLength(0);
 	});
 });
 
