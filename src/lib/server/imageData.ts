@@ -8,16 +8,16 @@
  */
 
 /** Tipos que produce el compresor del navegador, más PNG por compatibilidad. */
-const MIME_PERMITIDOS = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+const MIME_PERMITIDOS = ['image/jpeg', 'image/png', 'image/webp'];
 
 /**
  * Tope del data URL completo (~1,5 MB de base64). El compresor deja las fotos
  * muy por debajo (1280 px, calidad 0,75), así que no rechaza nada legítimo y
  * evita que una petición infle la base.
  */
-export const MAX_DATA_URL_CHARS = 2_000_000;
+const MAX_DATA_URL_CHARS = 2_000_000;
 
-export interface ImagenValidada {
+interface ImagenValidada {
   /** Data URL normalizado, o `null` si el campo venía vacío. */
   valor: string | null;
   /** Motivo del rechazo; solo cuando la imagen no es válida. */

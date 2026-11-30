@@ -53,6 +53,7 @@ const BASE = {
 
 /** Data URL mínima y válida, del tipo que produce `imageCompression.ts`. */
 const WEBP_VALIDA = 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAUAmJQBOgCHwAP7+4AAAAA==';
+const PNG_VALIDO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
 
 function reservar(extra: Record<string, unknown>): Promise<Response> {
 	return POST({
@@ -74,6 +75,15 @@ describe('POST /api/reservations — imágenes de la reserva', () => {
 		expect(String(body.error)).toContain('JPEG, PNG o WebP');
 	});
 
+	it('rechaza un valor que no es texto', async () => {
+		const res = await reservar({ docPhotoUrl: 123 });
+		const body = (await res.json()) as Record<string, unknown>;
+
+		expect(res.status).toBe(400);
+		expect(body.field).toBe('docPhotoUrl');
+		expect(String(body.error)).toContain('data URL');
+	});
+
 	it('rechaza una imagen por encima del tope de tamaño', async () => {
 		const res = await reservar({ licensePhotoUrl: `data:image/png;base64,${'A'.repeat(2_000_000)}` });
 		const body = (await res.json()) as Record<string, unknown>;
@@ -92,7 +102,7 @@ describe('POST /api/reservations — imágenes de la reserva', () => {
 	it('acepta las imágenes que produce el navegador y sigue con la reserva', async () => {
 		const res = await reservar({
 			docPhotoUrl: WEBP_VALIDA,
-			licensePhotoUrl: WEBP_VALIDA,
+			licensePhotoUrl: PNG_VALIDO,
 			signatureDataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQ=='
 		});
 		const body = (await res.json()) as Record<string, unknown>;
@@ -105,7 +115,7 @@ describe('POST /api/reservations — imágenes de la reserva', () => {
 	});
 
 	it('no exige imágenes: sin data URL la reserva sigue su curso', async () => {
-		const res = await reservar({});
+		const res = await reservar({ signatureDataUrl: '' });
 		const body = (await res.json()) as Record<string, unknown>;
 
 		expect(body.field).toBeUndefined();
