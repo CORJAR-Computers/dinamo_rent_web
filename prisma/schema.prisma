@@ -89,11 +89,16 @@ enum SyncAction {
 model Customer {
   id                String   @id @default(cuid())
   docType           String   @default("CC")
-  docNumber         String   @unique
+  // Cifrado en reposo (AES-256-GCM, ver src/lib/server/pii.ts): el mismo texto
+  // produce ciphertexts distintos, así que la unicidad y las búsquedas usan el
+  // índice ciego HMAC `docNumberHash`, no la columna cifrada.
+  docNumber         String
+  docNumberHash     String?  @unique
   names             String
   lastnames         String   @default("")
   fullName          String   @default("")
   email             String
+  emailHash         String?
   phone             String
   phone2            String?
   city              String?  @default("Cartagena")
@@ -113,8 +118,7 @@ model Customer {
 
   reservations      Reservation[]
 
-  @@index([docNumber])
-  @@index([email])
+  @@index([emailHash])
   @@map("customers")
 }
 
@@ -160,12 +164,16 @@ model Reservation {
   customer   Customer? @relation(fields: [customerId], references: [id])
 
   // Snapshot histórico de datos del conductor al momento de reservar
+  // Snapshot cifrado en reposo (ver src/lib/server/pii.ts). Los índices ciegos
+  // permiten filtrar por correo o documento sin descifrar la tabla.
   customerName       String
   customerLastname   String  @default("")
   customerEmail      String
+  customerEmailHash  String?
   customerPhone      String
   customerIdType     String  @default("CC")
   customerIdNumber   String
+  customerIdNumberHash String?
   customerLicense    String?
   customerLicenseExp String?
   // Legado: snapshot de reservas anteriores; la web ya no lo envía.
@@ -231,8 +239,8 @@ model Reservation {
   @@index([customerId])
   @@index([vehicleId])
   @@index([status])
-  @@index([customerEmail])
-  @@index([customerIdNumber])
+  @@index([customerEmailHash])
+  @@index([customerIdNumberHash])
   @@index([pickupDate, returnDate])
   @@index([synced])
   @@index([syncRevision])

@@ -17,6 +17,7 @@ import { PICKUP_LOCATIONS, normalizePickupLocation } from '#lib/data/fleet.js';
 import { validateDocumentNumber, normalizeDocType } from '#lib/utils/documentValidation.js';
 import { checkRateLimit } from '#lib/server/rateLimit.js';
 import { validarImagenDataUrl } from '#lib/server/imageData.js';
+import { hashDocumento } from '#lib/server/pii.js';
 import {
   PUBLIC_RESERVATION_SELECT,
   PUBLIC_LOOKUP_RATE_LIMIT,
@@ -285,8 +286,10 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
     const cleanPhone = String(customerPhone).trim();
     const fullName = `${customerName.trim()} ${(customerLastname || '').trim()}`.trim();
 
+    // El documento se guarda cifrado (IV aleatorio), así que la identidad del
+    // cliente se resuelve por su índice ciego, que es la clave única real.
     const customer = await db.customer.upsert({
-      where: { docNumber: cleanDoc },
+      where: { docNumberHash: hashDocumento(cleanDoc) },
       create: {
         docType: cleanDocType,
         docNumber: cleanDoc,

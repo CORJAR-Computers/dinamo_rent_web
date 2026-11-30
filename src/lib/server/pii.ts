@@ -1,0 +1,408 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  hkdfSync,
+  randomBytes,
+} from "node:crypto";
+
+/**
+ * Cifrado en reposo de los datos personales que guarda la web (PostgreSQL/Neon).
+ *
+ * Qué protege y qué no:
+ *  - Los campos de `Customer` y el snapshot del conductor en `Reservation` se
+ *    guardan cifrados con AES-256-GCM. Quien lea la base (un backup filtrado,
+ *    una consola de Neon, un `pg_dump`) ve texto cifrado, no cédulas ni correos.
+ *  - No protege contra una aplicación comprometida: la clave vive en el mismo
+ *    proceso que descifra. Para eso haría falta un KMS y cifrado por campo con
+ *    permisos separados.
+ *  - Las imágenes del documento y la licencia (`docPhotoUrl`, `licensePhotoUrl`,
+ *    firma) NO se cifran aquí: son data URLs de hasta 2 MB y su sitio correcto
+ *    es un almacén de objetos con cifrado en reposo propio.
+ *
+ * Búsquedas: el cifrado es aleatorio (IV por valor), así que el mismo documento
+ * produce ciphertexts distintos y no se puede consultar por igualdad. Para eso
+ * están los índices ciegos (`docNumberHash`, `emailHash`, …): un HMAC-SHA256 con
+ * una clave derivada aparte, estable y sin relación con la de cifrado.
+ *
+ * Compatibilidad: un valor que no empieza por `enc:v1:` se devuelve tal cual.
+ * Así el código nuevo convive con filas antiguas sin cifrar mientras corre la
+ * migración de datos (`POST /api/admin/pii/cifrar`).
+ */
+
+/** Marca de versión del formato. Permite rotar el esquema sin adivinar. */
+export const PREFIJO_CIFRADO = "enc:v1:";
+
+const AAD = Buffer.from("dinamo-rent-pii-v1");
+
+/** Datos personales del cliente maestro. */
+export const CAMPOS_PII_CLIENTE = [
+  "docNumber",
+  "names",
+  "lastnames",
+  "fullName",
+  "email",
+  "phone",
+  "phone2",
+  "address",
+  "license",
+  "licenseExp",
+] as const;
+
+/** Snapshot del conductor guardado en cada reserva. */
+export const CAMPOS_PII_RESERVA = [
+  "customerName",
+  "customerLastname",
+  "customerEmail",
+  "customerPhone",
+  "customerIdNumber",
+  "customerLicense",
+  "customerLicenseExp",
+  "customerHotel",
+] as const;
+
+type Claves = { cifrado: Buffer; indice: Buffer };
+
+let clavesCache: Claves | null = null;
+
+/**
+ * Deriva las dos claves (cifrado e índice) de `PII_KEY`, que debe ser de 32
+ * bytes en base64 o hex. Se derivan por separado para que un índice ciego
+ * filtrado no permita descifrar nada.
+ *
+ * Fail closed en producción: sin `PII_KEY` preferimos un 500 a guardar cédulas
+ * en claro. En desarrollo se usa una clave fija conocida (está en el
+ * repositorio) para no obligar a configurar nada al arrancar.
+ */
+function claves(): Claves {
+  if (clavesCache) return clavesCache;
+
+  const bruto = process.env.PII_KEY?.trim();
+  if (!bruto) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error(
+        "PII_KEY no configurada: los datos personales no se pueden cifrar ni descifrar.",
+      );
+    }
+    clavesCache = derivar(
+      Buffer.from("clave-de-desarrollo-dinamo-rent-no-usar-en-produccion"),
+    );
+    return clavesCache;
+  }
+
+  const material = decodificarClave(bruto);
+  clavesCache = derivar(material);
+  return clavesCache;
+}
+
+function decodificarClave(bruto: string): Buffer {
+  const hex = /^[0-9a-fA-F]{64}$/.test(bruto);
+  const material = Buffer.from(bruto, hex ? "hex" : "base64");
+  if (material.length !== 32) {
+    throw new Error(
+      "PII_KEY inválida: se esperan 32 bytes en base64 o 64 caracteres hex.",
+    );
+  }
+  return material;
+}
+
+function derivar(material: Buffer): Claves {
+  return {
+    cifrado: Buffer.from(
+      hkdfSync("sha256", material, "", "dinamo-pii-cifrado", 32),
+    ),
+    indice: Buffer.from(
+      hkdfSync("sha256", material, "", "dinamo-pii-indice", 32),
+    ),
+  };
+}
+
+/** Solo para tests: olvida la clave derivada (p. ej. al cambiar `PII_KEY`). */
+export function olvidarClaves(): void {
+  clavesCache = null;
+}
+
+export function esCifrado(valor: unknown): valor is string {
+  return typeof valor === "string" && valor.startsWith(PREFIJO_CIFRADO);
+}
+
+/**
+ * Cifra un valor con AES-256-GCM. Formato: `enc:v1:` + base64(IV 12 B | tag 16
+ * B | ciphertext). El token de autenticación (GCM) detecta manipulación: un
+ * valor alterado en la base falla al descifrar en vez de devolver basura.
+ */
+export function cifrar(texto: string): string {
+  const { cifrado } = claves();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", cifrado, iv);
+  cipher.setAAD(AAD);
+  const cuerpo = Buffer.concat([cipher.update(texto, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return PREFIJO_CIFRADO + Buffer.concat([iv, tag, cuerpo]).toString("base64");
+}
+
+/**
+ * Descifra un valor. Los valores sin prefijo se devuelven tal cual (filas
+ * anteriores a la migración). Un valor cifrado que no descifra lanza: suele
+ * significar que `PII_KEY` cambió o que alguien editó la fila a mano.
+ */
+export function descifrar(valor: string): string {
+  if (!esCifrado(valor)) return valor;
+
+  const { cifrado } = claves();
+  const crudo = Buffer.from(valor.slice(PREFIJO_CIFRADO.length), "base64");
+  if (crudo.length < 28) throw new Error("Valor cifrado con formato inválido.");
+
+  const iv = crudo.subarray(0, 12);
+  const tag = crudo.subarray(12, 28);
+  const cuerpo = crudo.subarray(28);
+
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", cifrado, iv);
+    decipher.setAAD(AAD);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(cuerpo), decipher.final()]).toString(
+      "utf8",
+    );
+  } catch {
+    throw new Error("No se pudo descifrar un dato personal: revisa PII_KEY.");
+  }
+}
+
+/** Índice ciego de un documento: se compara recortado, sin distinguir mayúsculas. */
+export function hashDocumento(documento: string): string {
+  return indice("documento", documento.trim().toUpperCase());
+}
+
+/** Índice ciego de un correo: normalizado como se guarda (`trim` + minúsculas). */
+export function hashEmail(email: string): string {
+  return indice("email", email.trim().toLowerCase());
+}
+
+/**
+ * HMAC con separación de dominio: el mismo valor en dos campos distintos da
+ * índices distintos, así que un hash de documento nunca coincide con uno de
+ * correo ni sirve para correlacionar campos.
+ */
+function indice(dominio: string, valor: string): string {
+  return createHmac("sha256", claves().indice)
+    .update(`${dominio}\u0000${valor}`, "utf8")
+    .digest("hex");
+}
+
+type Fila = Record<string, unknown>;
+
+function cifrarCampos<T extends Fila>(fila: T, campos: readonly string[]): T {
+  const salida: Fila = { ...fila };
+  for (const campo of campos) {
+    const valor = salida[campo];
+    if (typeof valor === "string" && valor !== "" && !esCifrado(valor)) {
+      salida[campo] = cifrar(valor);
+    }
+  }
+  return salida as T;
+}
+
+function descifrarCampos<T extends Fila>(
+  fila: T,
+  campos: readonly string[],
+): T {
+  const salida: Fila = { ...fila };
+  for (const campo of campos) {
+    const valor = salida[campo];
+    if (esCifrado(valor)) salida[campo] = descifrar(valor);
+  }
+  return salida as T;
+}
+
+/**
+ * Datos de escritura de `Customer`: cifra los campos personales y rellena los
+ * índices ciegos que usa el `where` (documento y correo).
+ */
+export function datosClienteCifrados<T extends Fila>(
+  data: T
+): T & { docNumberHash?: string; emailHash?: string } {
+  const salida = cifrarCampos(data, CAMPOS_PII_CLIENTE) as Fila;
+  if (typeof data.docNumber === "string" && data.docNumber !== "") {
+    salida.docNumberHash = hashDocumento(data.docNumber);
+  }
+  if (typeof data.email === "string" && data.email !== "") {
+    salida.emailHash = hashEmail(data.email);
+  }
+  return salida as T & { docNumberHash?: string; emailHash?: string };
+}
+
+/** Datos de escritura de `Reservation`: cifra el snapshot del conductor. */
+export function datosReservaCifrados<T extends Fila>(
+  data: T
+): T & { customerEmailHash?: string; customerIdNumberHash?: string } {
+  const salida = cifrarCampos(data, CAMPOS_PII_RESERVA) as Fila;
+  if (typeof data.customerEmail === "string" && data.customerEmail !== "") {
+    salida.customerEmailHash = hashEmail(data.customerEmail);
+  }
+  if (typeof data.customerIdNumber === "string" && data.customerIdNumber !== "") {
+    salida.customerIdNumberHash = hashDocumento(data.customerIdNumber);
+  }
+  return salida as T & { customerEmailHash?: string; customerIdNumberHash?: string };
+}
+
+/** Fila de `Customer` leída de la base, con sus datos personales en claro. */
+export function clienteDescifrado<T extends Fila>(fila: T): T {
+  return descifrarCampos(fila, CAMPOS_PII_CLIENTE);
+}
+
+/**
+ * Fila de `Reservation` leída de la base, con el snapshot del conductor y el
+ * cliente maestro (si vino en un `include`) en claro.
+ */
+export function reservaDescifrada<T extends Fila>(fila: T): T {
+  const salida = descifrarCampos(fila, CAMPOS_PII_RESERVA);
+  const cliente = salida.customer;
+  if (cliente && typeof cliente === "object" && !Array.isArray(cliente)) {
+    (salida as Fila).customer = clienteDescifrado(cliente as Fila);
+  }
+  return salida;
+}
+
+type Where = Record<string, unknown>;
+
+/**
+ * Traduce un `where` que filtra por un campo cifrado a su índice ciego. Sin
+ * esto, buscar por documento o correo devolvería siempre vacío (el cifrado es
+ * aleatorio), y `upsert({ where: { docNumber } })` crearía duplicados.
+ */
+export function whereConIndices(where: Where): Where {
+  const salida: Where = { ...where };
+
+  const mapa: Record<string, { campo: string; hash: (v: string) => string }> = {
+    docNumber: { campo: "docNumberHash", hash: hashDocumento },
+    email: { campo: "emailHash", hash: hashEmail },
+    customerEmail: { campo: "customerEmailHash", hash: hashEmail },
+    customerIdNumber: { campo: "customerIdNumberHash", hash: hashDocumento },
+  };
+
+  for (const [original, { campo, hash }] of Object.entries(mapa)) {
+    const valor = salida[original];
+    if (valor === undefined) continue;
+    delete salida[original];
+    if (typeof valor === "string") {
+      salida[campo] = hash(valor);
+    } else if (
+      valor &&
+      typeof valor === "object" &&
+      "equals" in (valor as Where)
+    ) {
+      salida[campo] = {
+        ...(valor as Where),
+        equals: hash(String((valor as Where).equals)),
+      };
+    }
+  }
+
+  // Claves compuestas (`docNumber_id`) no se tocan: no hay ninguna en el esquema.
+  for (const operador of ["AND", "OR", "NOT"]) {
+    const valor = salida[operador];
+    if (Array.isArray(valor))
+      salida[operador] = valor.map((v) => whereConIndices(v as Where));
+    else if (valor && typeof valor === "object")
+      salida[operador] = whereConIndices(valor as Where);
+  }
+
+  return salida;
+}
+
+const MODELOS_PII = new Set(["Customer", "Reservation"]);
+
+/**
+ * Extensión de Prisma que cifra al escribir y descifra al leer, para que las
+ * rutas sigan trabajando con valores en claro. Se registra una sola vez en
+ * `db.ts`; vive aquí para poder probarla sin base de datos.
+ */
+export const extensionPii = {
+  query: {
+    $allModels: {
+      async $allOperations({
+        model,
+        args,
+        query,
+      }: {
+        model: string;
+        args: Record<string, unknown>;
+        query: (args: Record<string, unknown>) => Promise<unknown>;
+      }) {
+        if (!MODELOS_PII.has(model)) return query(args);
+
+        const argsCifrados: Record<string, unknown> = { ...args };
+
+        if (argsCifrados.where && typeof argsCifrados.where === "object") {
+          argsCifrados.where = whereConIndices(argsCifrados.where as Where);
+        }
+        for (const clave of ["data", "create"]) {
+          argsCifrados[clave] = transformarEscritura(
+            model,
+            argsCifrados[clave],
+          );
+        }
+        if (argsCifrados.update && typeof argsCifrados.update === "object") {
+          argsCifrados.update = transformarEscritura(
+            model,
+            argsCifrados.update,
+          );
+        }
+
+        const resultado = await query(argsCifrados);
+        return transformarLectura(model, resultado);
+      },
+    },
+  },
+};
+
+/** Cifra los campos personales del bloque de escritura que corresponda. */
+function transformarEscritura(modelo: string, bloque: unknown): unknown {
+  if (bloque === undefined || bloque === null) return bloque;
+  const cifrar =
+    modelo === "Customer" ? datosClienteCifrados : datosReservaCifrados;
+
+  if (Array.isArray(bloque)) {
+    return bloque.map((fila) =>
+      fila && typeof fila === "object" ? cifrar(fila as Fila) : fila,
+    );
+  }
+  if (typeof bloque !== "object") return bloque;
+
+  // `createMany` lleva su propio `data` dentro.
+  const objeto = bloque as Where;
+  if (objeto.data && Array.isArray(objeto.data)) {
+    return {
+      ...objeto,
+      data: (objeto.data as Fila[]).map((fila) => cifrar(fila)),
+    };
+  }
+  return cifrar(objeto);
+}
+
+function transformarLectura(modelo: string, resultado: unknown): unknown {
+  if (resultado === null || resultado === undefined) return resultado;
+  const descifrarFila =
+    modelo === "Customer" ? clienteDescifrado : reservaDescifrada;
+
+  if (Array.isArray(resultado)) {
+    return resultado.map((fila) =>
+      fila && typeof fila === "object" ? descifrarFila(fila as Fila) : fila,
+    );
+  }
+  if (typeof resultado === "object") {
+    // Escrituras devuelven la fila afectada; agregados (`count`, `aggregate`)
+    // no traen campos personales y se devuelven sin tocar.
+    const objeto = resultado as Fila;
+    const pareceBd =
+      "id" in objeto ||
+      "docNumber" in objeto ||
+      "customerEmail" in objeto ||
+      "count" in objeto;
+    if (!pareceBd) return resultado;
+    if ("count" in objeto && !("id" in objeto)) return resultado;
+    return descifrarFila(objeto);
+  }
+  return resultado;
+}

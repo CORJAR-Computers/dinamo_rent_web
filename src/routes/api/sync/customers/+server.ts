@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
 import { verifySyncToken, isUserAdmin } from '#lib/server/adminAuth.js';
+import { hashDocumento } from '#lib/server/pii.js';
 
 /**
  * GET /api/sync/customers
@@ -67,8 +68,9 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
       const phone = String(c.celular || c.phone || '').trim();
       const desktopId = c.id ? Number(c.id) : (c.desktopId ? Number(c.desktopId) : undefined);
 
+      // El documento se guarda cifrado: la búsqueda va por el índice ciego.
       const existing = await db.customer.findUnique({
-        where: { docNumber: cleanDoc },
+        where: { docNumberHash: hashDocumento(cleanDoc) },
       });
 
       if (existing) {
