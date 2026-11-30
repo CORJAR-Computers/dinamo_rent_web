@@ -97,14 +97,48 @@ describe('createSubscriptionSession', () => {
 
 		const payload = enviado as unknown as {
 			payment?: unknown;
+			paymentMethod?: string;
 			subscription: { reference: string; description: string };
 			buyer: { document: string };
 		};
 		expect(payload.payment).toBeUndefined();
+		// La tokenización de garantía solo admite tarjetas por defecto.
+		expect(payload.paymentMethod).toBe('visa,master,amex');
 		expect(payload.subscription.reference).toBe('DIN-2026-0001');
 		expect(payload.subscription.description).toMatch(/^[\x20-\x7E]+$/);
 		expect(payload.subscription.description).not.toContain('—');
 		expect(payload.buyer.document).toBe('1234567890');
+	});
+
+	it('respeta P2P_PAYMENT_METHODS en la sesión de tokenización', async () => {
+		productionEnv();
+		vi.stubEnv('P2P_PAYMENT_METHODS', 'visa');
+		let enviado: Record<string, unknown> | null = null;
+
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_url: string, init: RequestInit) => {
+				enviado = JSON.parse(String(init.body)) as Record<string, unknown>;
+				return new Response(
+					JSON.stringify({
+						requestId: 556,
+						processUrl: 'https://checkout-test.placetopay.com/session/556',
+						status: { status: 'OK', message: 'Sesión creada' }
+					}),
+					{ status: 200, headers: { 'content-type': 'application/json' } }
+				);
+			})
+		);
+
+		const result = await createSubscriptionSession({
+			reference: 'DIN-2026-0002',
+			description: 'Tokenizacion',
+			customer,
+			returnUrl: 'https://example.com/return'
+		});
+
+		expect(result.ok).toBe(true);
+		expect((enviado as unknown as { paymentMethod?: string }).paymentMethod).toBe('visa');
 	});
 
 	it('falla cerrado sin credenciales en producción y no llama a la pasarela', async () => {
