@@ -21,6 +21,8 @@ re-tokenización y prueba de dinero real, no como un redeploy.
 
 ---
 
+> **Actualizado el 30-nov-2026:** §0.1 y §0.1.1 recogen lo verificado contra el despliegue real (migraciones al día, despliegue automático desde `main`, dos crons en `vercel.json`, correo enviado a Evertec). Lo único que sigue bloqueando el corte son las credenciales productivas y el registro de la URL de notificación en la cuenta de producción de Evertec.
+
 ## 0.1 Traspaso de cuenta y dominio (27-nov-2026)
 
 El proyecto ya vive en la cuenta de Dinamo (**team `Dinamo-Corjar`, plan pro**) con el dominio propio `https://www.dinamorentacar.co`. Detalle completo en `docs/HANDOFF_CERTIFICACION_Y_ESTADO.md` §6.
@@ -28,16 +30,38 @@ El proyecto ya vive en la cuenta de Dinamo (**team `Dinamo-Corjar`, plan pro**) 
 **Ya verificado** (no hay que repetirlo el día del corte):
 
 - Proyecto, dominio `dinamorentacar.com` + `www` (adjuntos y verificados) y alias al despliegue productivo vigente.
-- Link de Git (`CORJAR-Computers/dinamo_rent_web`, `main`) y cron `/api/cron/p2p-check-pending` `0 8 * * *` intactos tras la transferencia.
+- Link de Git (`CORJAR-Computers/dinamo_rent_web`, `main`) y cron `/api/cron/p2p-check-pending` `0 8 * * *` intactos tras la transferencia. ✅ **Superado el 29-nov-2026:** con el proyecto en plan Pro hay **dos** crons en `vercel.json` y la sonda pasó a `*/10 * * * *` (cada 10 minutos); `sync-feed-health` quedó diaria en `0 7 * * *` (commit `4256d88`). Vale lo que diga `vercel.json` en `main`, no lo que decía el panel el 27-nov.
 - `CRON_SECRET` creado en Production y sonda verificada: 401 sin cabecera, **200** con `Authorization: Bearer …`.
 
 **Pendiente y bloqueante para T0:**
 
-- [ ] **GitHub App de Vercel en la org `CORJAR-Computers`**: la instalación no se hereda con la transferencia. Sin ella un `push` no despliega; el redeploy del corte habría que hacerlo a mano (`vercel deploy` / `vercel redeploy`). Verificar en *Settings → Git* y con un push de prueba.
+- [x] **GitHub App de Vercel en la org `CORJAR-Computers`** — ✅ **Resuelto el 30-nov-2026.** Los checks de Vercel aparecen en los commits de `main` y el último despliegue (`03b7f8b`) quedó en `success` el 2026-11-30 a las 00:39 UTC: un `push` a `main` despliega solo, sin `vercel redeploy`. El 404 de `GET /orgs/CORJAR-Computers/installations` no reflejaba el estado real. Enunciado original, conservado como registro: «la instalación no se hereda con la transferencia. Sin ella un `push` no despliega; el redeploy del corte habría que hacerlo a mano (`vercel deploy` / `vercel redeploy`). Verificar en *Settings → Git* y con un push de prueba».
 - [x] **DNS apuntando a Vercel**: ✅ resuelto el 28-nov-2026 sobre `dinamorentacar.co` (ver [`RUNBOOK_DNS_DINAMORENTACAR_CO.md`](RUNBOOK_DNS_DINAMORENTACAR_CO.md)); el `.com` se queda con su correo. Enunciado original del plan: apex `A 216.198.79.1` y `A 64.29.17.1`; `www CNAME e3afc53ed41a68b1.vercel-dns-017.com`; sin tocar NS, MX ni SPF. Mientras el DNS siga en Hostinger, el `returnUrl` del checkout se arma con el origen de la petición y saldría `*.vercel.app`, no el dominio del comercio. Guía detallada de la edición en Hostinger, verificación y rollback: [`RUNBOOK_CAMBIO_DNS_HOSTINGER_VERCEL.md`](RUNBOOK_CAMBIO_DNS_HOSTINGER_VERCEL.md).
 - [ ] **URL de notificación registrada en la cuenta de producción de Evertec**: `https://www.dinamorentacar.co/api/webhooks/placetopay`.
 - [ ] `P2P_ENV=prod` + credenciales productivas: es el propio corte (§4).
-- [ ] **Migración de la Fase A aplicada antes del redeploy del corte**: `npx prisma migrate deploy` (migraciones `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). El build de Vercel no migra; sin ella, webhook, sonda, cobro y feed responden 500 al escribir `syncRevision`. Verificación SQL y rollback en [`RUNBOOK_FASE_A_SYNC_ERP.md`](RUNBOOK_FASE_A_SYNC_ERP.md).
+- [x] **Migración de la Fase A aplicada** — ✅ **Verificado el 30-nov-2026:** `npx prisma migrate status` contra la base de producción responde *«Database schema is up to date!»*, con 9 migraciones encontradas (incluidas `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). Deja de ser un paso del día del corte. Enunciado original: «`npx prisma migrate deploy` (migraciones `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). El build de Vercel no migra; sin ella, webhook, sonda, cobro y feed responden 500 al escribir `syncRevision`». Verificación SQL y rollback en [`RUNBOOK_FASE_A_SYNC_ERP.md`](RUNBOOK_FASE_A_SYNC_ERP.md).
+
+---
+
+### 0.1.1 Verificado el 30-nov-2026 (sondas y estado real)
+
+Comprobado contra el despliegue productivo, sin tocar datos. Sustituye a lo que el 27-nov se leyó en el panel.
+
+| Comprobación | Resultado |
+|---|---|
+| Apex `dinamorentacar.co` | `308` permanente hacia `https://www.dinamorentacar.co` |
+| `GET /api/sync/events` y `GET /api/sync?pending=true` sin token | `401` JSON de la aplicación (no HTML de otro sitio) |
+| `GET /api/webhooks/placetopay` / `POST` con cuerpo vacío | `405` / `400` `{"ok":false,"error":"requestId faltante"}` |
+| `GET /api/cron/sync-feed-health` sin bearer | `401` JSON (fail closed) |
+| `GET /api/cron/p2p-check-pending` sin bearer | `401` JSON (fail closed) |
+| Migraciones web | Al día (`Database schema is up to date!`, 9 migraciones) |
+| Despliegue automático desde `main` | Último `03b7f8b` en `success` el 30-nov 00:39 UTC |
+| Sonda programada | Dos crons: `p2p-check-pending` `*/10 * * * *` y `sync-feed-health` `0 7 * * *` |
+| Correo a Evertec | **Enviado el 29-nov-2026** con la URL `.co` y la notificación `.co`; pendiente la respuesta (§6.4 del handoff) |
+
+Evidencia: [`evidencias/SONDA_PRODUCCION_2026-11-30.txt`](evidencias/SONDA_PRODUCCION_2026-11-30.txt), que marca como superado el registro del 27-nov. El `.com` sigue en Hostinger y no sirve la aplicación: un `POST` a `dinamorentacar.com/api/webhooks/placetopay` devuelve `200` HTML sin procesar nada, por eso la URL registrada en Evertec debe ser la de `.co`.
+
+**Lo que sigue bloqueando el corte:** las credenciales productivas y el registro de la URL en la cuenta de producción de Evertec. Todo lo demás de esta lista está hecho.
 
 ---
 
