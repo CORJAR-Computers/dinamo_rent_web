@@ -23,6 +23,8 @@ const state = vi.hoisted(() => ({
 	reservationUpdates: [] as Obj[],
 	syncLogs: [] as Obj[],
 	queryCalls: [] as string[],
+	queryTimeouts: [] as Array<number | null>,
+	firstQueryFails: false,
 	txnRuns: 0,
 	// Reloj y coste por consulta: permiten ejercitar el corte por presupuesto
 	// sin esperar 45 s reales.
@@ -35,8 +37,14 @@ vi.mock('#lib/server/placetopay.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('../src/lib/server/placetopay.js')>();
 	return {
 		...actual,
-		queryPaymentSession: async (requestId: string) => {
+		queryPaymentSession: async (requestId: string, timeoutMs?: number) => {
 			state.queryCalls.push(requestId);
+			state.queryTimeouts.push(timeoutMs ?? null);
+			if (state.firstQueryFails && state.queryCalls.length === 1) {
+				// Lo que devuelve la función real cuando `fetch` aborta por timeout:
+				// no lanza, se queda en PENDING con el motivo.
+				return { ok: false, status: 'PENDING', message: 'The operation was aborted due to timeout' };
+			}
 			state.clock += state.queryCostMs;
 			return { ...state.query, requestId };
 		}
@@ -141,6 +149,8 @@ beforeEach(() => {
 	state.reservationUpdates = [];
 	state.syncLogs = [];
 	state.queryCalls = [];
+	state.queryTimeouts = [];
+	state.firstQueryFails = false;
 	state.txnRuns = 0;
 	state.clock = 0;
 	state.queryCostMs = 0;
@@ -224,6 +234,8 @@ describe('cron diario — vigencia de tokens de garantía', () => {
 		expect(where.NOT).toEqual({ tokenStatus: { in: ['EXPIRADO', 'CANCELADO'] } });
 		expect(where.token).toEqual({ not: null });
 		expect(where.tokenValidUntil).toEqual({ not: null });
+		// Mismo lote ancho que los pagos PENDIENTE.
+		expect(state.findManyArgs[0].take).toBe(500);
 		expect(state.paymentUpdates).toHaveLength(0);
 		expect(state.syncLogs).toHaveLength(0);
 	});
@@ -286,6 +298,31 @@ describe('cron diario — resolución de pagos PENDIENTE', () => {
 		expect(state.txnRuns).toBe(1);
 	});
 
+	it('una consulta colgada se corta y el barrido sigue con las demás', async () => {
+		state.pending = [
+			pendingPayment({ id: 'pay_a', p2pRequestId: '3001', reservation: { code: 'DIN-2026-0011' } }),
+			pendingPayment({ id: 'pay_b', p2pRequestId: '3002', reservation: { code: 'DIN-2026-0012' } })
+		];
+		state.firstQueryFails = true;
+		state.query = { ok: true, status: 'APPROVED', message: 'Aprobada' };
+
+		const res = await run();
+		const body = (await res.json()) as Obj;
+		const results = body.results as Obj[];
+
+		expect(res.status).toBe(200);
+		// Cada consulta lleva el tope acotado: sin él, la colgada esperaría al 504.
+		expect(state.queryTimeouts).toEqual([10_000, 10_000]);
+		expect(body.processedCount).toBe(2);
+		expect(body.deferredCount).toBe(0);
+		// La que no respondió se reporta como error, no como «sigue pendiente».
+		expect(results[0]).toMatchObject({ requestId: '3001' });
+		expect(String(results[0].error)).toContain('timeout');
+		// La siguiente se concilia igual: el pago colgado no gastó la corrida.
+		expect(results[1]).toMatchObject({ requestId: '3002', newStatus: 'APROBADO' });
+		expect(state.paymentUpdates).toHaveLength(1);
+	});
+
 	it('consulta de pendientes: lote amplio y orden determinista', async () => {
 		state.pending = [pendingPayment()];
 
@@ -295,10 +332,12 @@ describe('cron diario — resolución de pagos PENDIENTE', () => {
 			(args) => !(args.where as Obj).tokenValidUntil
 		) as Obj | undefined;
 		// Un barrido diario tiene que caber un backlog real, no los 20 de antes.
-		expect(pendingArgs?.take).toBe(200);
+		expect(pendingArgs?.take).toBe(500);
 		// Más viejo primero, `id` como desempate: al cortar por presupuesto el
 		// diferido no cambia de una corrida a otra.
 		expect(pendingArgs?.orderBy).toEqual([{ createdAt: 'asc' }, { id: 'asc' }]);
+		// Y la consulta a la pasarela siempre con reloj propio.
+		expect(state.queryTimeouts).toEqual([10_000]);
 	});
 
 	it('al agotarse el presupuesto corta y deferredCount refleja lo no procesado', async () => {

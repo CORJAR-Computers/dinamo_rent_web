@@ -321,6 +321,31 @@ describe('PlaceToPay en producción: nunca simula', () => {
 			expect.anything()
 		);
 	});
+
+	it('acota la consulta solo cuando se pide timeout: el cobro y el webhook van sin él', async () => {
+		vi.stubEnv('NODE_ENV', 'production');
+		vi.stubEnv('P2P_ENV', 'test');
+		vi.stubEnv('P2P_LOGIN', 'comercio-sandbox');
+		vi.stubEnv('P2P_TRAN_KEY', 'clave-sandbox');
+		const fetchSpy = vi.fn(
+			async () =>
+				new Response(JSON.stringify({ status: { status: 'OK', message: 'En proceso' } }), {
+					status: 200,
+					headers: { 'content-type': 'application/json' }
+				})
+		);
+		vi.stubGlobal('fetch', fetchSpy);
+
+		// La sonda diaria pasa su tope y el `fetch` lleva la señal de aborto.
+		await queryPaymentSession('123456', 10_000);
+		const conTope = fetchSpy.mock.calls[0][1] as RequestInit | undefined;
+		expect(conTope?.signal).toBeInstanceOf(AbortSignal);
+
+		// Sin tope, la llamada va como siempre.
+		await queryPaymentSession('123456');
+		const sinTope = fetchSpy.mock.calls[1][1] as RequestInit | undefined;
+		expect(sinTope?.signal).toBeUndefined();
+	});
 });
 
 describe('modo simulado: solo desarrollo con flag explícito', () => {
