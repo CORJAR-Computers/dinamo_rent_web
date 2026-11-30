@@ -348,9 +348,15 @@ export async function createPaymentSession(
   // al mismo tiempo para evitar el conflicto "No se puede realizar un pago y una subscripción al mismo tiempo".
   const shouldSubscribe = req.enableSubscription !== false;
 
+  // Restricción de medios de pago: únicamente tarjetas internacionales (crédito/débito)
+  // para garantizar la tokenización de garantía y excluir PSE, Nequi o transferencias.
+  const allowedPaymentMethods =
+    process.env.P2P_PAYMENT_METHODS?.trim() || 'visa,master,amex';
+
   const payload: Record<string, unknown> = {
     auth,
     locale: 'es_CO',
+    paymentMethod: allowedPaymentMethods,
     buyer: {
       name: cleanNames,
       surname: cleanLastnames,
