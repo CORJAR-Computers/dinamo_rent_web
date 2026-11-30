@@ -11,13 +11,10 @@ export default defineConfig({
 		sveltekit({
 			preprocess: vitePreprocess(),
 			adapter: adapter(),
-			// CSP con nonce por respuesta: SvelteKit firma sus propios scripts inline,
-			// así que `script-src` ya no necesita 'unsafe-inline' (el agujero que
-			// anulaba media CSP ante un XSS).
-			//
-			// `style-src` conserva 'unsafe-inline' a propósito: SvelteKit no toca los
-			// estilos cuando la directiva ya lo trae, y los atributos `style="…"` que
-			// genera Svelte no se pueden autorizar con nonce.
+			// CSP con nonce por respuesta: SvelteKit firma sus scripts inline, así
+			// que `script-src` no necesita 'unsafe-inline'. `style-src` sí lo
+			// conserva: SvelteKit no toca las directivas que ya lo traen y los
+			// atributos `style="…"` de Svelte no se pueden autorizar con nonce.
 			csp: {
 				mode: 'nonce',
 				directives: {
