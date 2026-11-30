@@ -381,8 +381,31 @@ function transformarEscritura(modelo: string, bloque: unknown): unknown {
   return cifrar(objeto);
 }
 
+/**
+ * `count()` devuelve un número y `aggregate`/`groupBy` devuelven objetos cuyas
+ * claves son todas operadores (`_count`, `_sum`, …). No llevan campos
+ * personales, así que no hay nada que descifrar en ellos.
+ */
+function esAgregado(objeto: Fila): boolean {
+  const claves = Object.keys(objeto);
+  return (
+    claves.length > 0 &&
+    claves.every((clave) => clave === "count" || clave.startsWith("_"))
+  );
+}
+
+/**
+ * Descifra los campos personales **que vengan en la fila**, sin adivinar si el
+ * objeto es una fila mirando qué columnas trae. Antes se exigía `id`, `docNumber`
+ * o `customerEmail` para considerarlo fila, así que un `select` que solo pidiera
+ * `names` (o `customerPhone`) devolvía el ciphertext tal cual, sin error.
+ * `descifrarCampos` ignora las claves que no son PII, de modo que aplicarlo a
+ * cualquier objeto es inocuo; solo se dejan pasar los tipos sueltos y los
+ * agregados.
+ */
 function transformarLectura(modelo: string, resultado: unknown): unknown {
-  if (resultado === null || resultado === undefined) return resultado;
+  if (resultado === null || typeof resultado !== "object") return resultado;
+
   const descifrarFila =
     modelo === "Customer" ? clienteDescifrado : reservaDescifrada;
 
@@ -391,18 +414,6 @@ function transformarLectura(modelo: string, resultado: unknown): unknown {
       fila && typeof fila === "object" ? descifrarFila(fila as Fila) : fila,
     );
   }
-  if (typeof resultado === "object") {
-    // Escrituras devuelven la fila afectada; agregados (`count`, `aggregate`)
-    // no traen campos personales y se devuelven sin tocar.
-    const objeto = resultado as Fila;
-    const pareceBd =
-      "id" in objeto ||
-      "docNumber" in objeto ||
-      "customerEmail" in objeto ||
-      "count" in objeto;
-    if (!pareceBd) return resultado;
-    if ("count" in objeto && !("id" in objeto)) return resultado;
-    return descifrarFila(objeto);
-  }
-  return resultado;
+  if (esAgregado(resultado as Fila)) return resultado;
+  return descifrarFila(resultado as Fila);
 }

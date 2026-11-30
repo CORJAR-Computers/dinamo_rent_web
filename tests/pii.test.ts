@@ -271,6 +271,48 @@ describe("pii — extensión de Prisma", () => {
 
     expect(visto).toEqual({ where: { id: "v1" }, data: { name: "Onix" } });
   });
+
+  it("descifra una proyección que no trae id ni documento", async () => {
+    // Regresión: la lectura decidía si el objeto era una fila mirando si traía
+    // `id`, `docNumber` o `customerEmail`. Un `select` de solo `names` no traía
+    // ninguno y el ciphertext llegaba al llamante como si fuera el nombre.
+    const cliente = await operacion({
+      model: "Customer",
+      args: { where: { id: "cli_1" }, select: { names: true } },
+      query: async () => ({ names: cifrar("Ana") }),
+    });
+
+    expect(cliente).toEqual({ names: "Ana" });
+
+    // Lo mismo en el snapshot del conductor: `customerPhone` tampoco estaba en
+    // la lista que se usaba para reconocer una fila.
+    const reserva = await operacion({
+      model: "Reservation",
+      args: { where: { code: "DIN-2026-0001" }, select: { customerPhone: true } },
+      query: async () => ({ customerPhone: cifrar("3001234567") }),
+    });
+
+    expect(reserva).toEqual({ customerPhone: "3001234567" });
+  });
+
+  it("deja pasar números y agregados sin descifrar nada", async () => {
+    const total = await operacion({
+      model: "Customer",
+      args: { where: {} },
+      query: async () => 42,
+    });
+
+    expect(total).toBe(42);
+
+    const agregado = { _count: { id: 3 }, _sum: { monto: 150000 } };
+    const devuelto = await operacion({
+      model: "Reservation",
+      args: { where: {} },
+      query: async () => agregado,
+    });
+
+    expect(devuelto).toEqual(agregado);
+  });
 });
 
 describe("pii — cliente Prisma", () => {
