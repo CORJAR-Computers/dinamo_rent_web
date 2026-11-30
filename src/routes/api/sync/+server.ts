@@ -2,6 +2,12 @@ import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
 import { verifySyncToken, isUserAdmin } from '#lib/server/adminAuth.js';
 import { OPERATIONAL_STATUSES } from '#lib/server/syncEvents.js';
+import {
+  ENTIDAD_CUSTOMER,
+  ENTIDAD_RESERVATION,
+  conflictoDeCliente,
+  conflictoDeReserva,
+} from '#lib/server/syncContract.js';
 
 /**
  * Página del respaldo `?pending=true`.
@@ -193,7 +199,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
         );
       }
 
-      if (entity === 'RESERVATION') {
+      if (entity === ENTIDAD_RESERVATION) {
         const res = await db.reservation.findUnique({
           where: { id: entityId },
           include: { customer: true },
@@ -220,13 +226,11 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
             },
           });
           return Response.json(
-            {
-              ok: false,
-              error: `La reserva ${res.code} ya está vinculada a ${refActual}. El ACK con ${desktopRef} no se aplicó.`,
-              desktopRef: refActual,
-              expectedDesktopRef: refActual,
-              receivedDesktopRef: desktopRef,
-            },
+            conflictoDeReserva(
+              `La reserva ${res.code} ya está vinculada a ${refActual}. El ACK con ${desktopRef} no se aplicó.`,
+              refActual,
+              desktopRef
+            ),
             { status: 409 }
           );
         }
@@ -290,7 +294,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
         });
       }
 
-      if (entity === 'CUSTOMER') {
+      if (entity === ENTIDAD_CUSTOMER) {
         if (idClienteMostrador !== null) {
           const cliente = await db.customer.findUnique({
             where: { id: entityId },
@@ -315,13 +319,11 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
               },
             });
             return Response.json(
-              {
-                ok: false,
-                error: `El cliente ${cliente.docNumber ?? entityId} ya está vinculado a ${cliente.desktopId}. El ACK con ${idClienteMostrador} no se aplicó.`,
-                desktopCustomerId: cliente.desktopId,
-                expectedDesktopCustomerId: cliente.desktopId,
-                receivedDesktopCustomerId: idClienteMostrador,
-              },
+              conflictoDeCliente(
+                `El cliente ${cliente.docNumber ?? entityId} ya está vinculado a ${cliente.desktopId}. El ACK con ${idClienteMostrador} no se aplicó.`,
+                cliente.desktopId,
+                idClienteMostrador
+              ),
               { status: 409 }
             );
           }

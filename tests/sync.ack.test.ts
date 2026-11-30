@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Cookies } from '@sveltejs/kit';
+import { CONTRATO_SYNC } from '../src/lib/server/syncContract.js';
 
 /**
  * ACK del mostrador (`POST /api/sync`).
@@ -264,5 +265,67 @@ describe('POST /api/sync — ACK de CUSTOMER confirma el vínculo, no lo reasign
 		expect(res.status).toBe(404);
 		expect(state.customerUpdates).toHaveLength(0);
 		expect(state.logs).toHaveLength(0);
+	});
+});
+
+/**
+ * El contrato (`src/lib/server/syncContract.ts`) declara las claves exactas de
+ * cada respuesta. Aquí se comparan con lo que la ruta devuelve de verdad: si
+ * alguien renombra un campo del 409, el ERP deja de poder leerlo y este test
+ * falla antes de que llegue a producción.
+ */
+describe('contrato — claves exactas de las respuestas de /api/sync', () => {
+	it('409 de RESERVATION', async () => {
+		state.reserva = reserva({ desktopRef: 'RES-FB-42' });
+
+		const res = await ack({ entity: 'RESERVATION', entityId: 'res_1', desktopRef: 'RES-FB-99' });
+		const body = (await res.json()) as Obj;
+
+		expect(Object.keys(body).sort()).toEqual(
+			[...CONTRATO_SYNC.respuestas['409'].RESERVATION].sort()
+		);
+	});
+
+	it('409 de CUSTOMER', async () => {
+		state.cliente = cliente({ desktopId: 7 });
+
+		const res = await ack({ entity: 'CUSTOMER', entityId: 'cli_1', desktopCustomerId: '9' });
+		const body = (await res.json()) as Obj;
+
+		expect(Object.keys(body).sort()).toEqual([...CONTRATO_SYNC.respuestas['409'].CUSTOMER].sort());
+	});
+
+	it('200 de RESERVATION y de CUSTOMER', async () => {
+		const reservaOk = await ack({
+			entity: 'RESERVATION',
+			entityId: 'res_1',
+			desktopRef: 'RES-FB-42',
+			desktopCustomerId: '7'
+		});
+		expect(Object.keys((await reservaOk.json()) as Obj).sort()).toEqual(
+			[...CONTRATO_SYNC.respuestas['200'].RESERVATION].sort()
+		);
+
+		const clienteOk = await ack({ entity: 'CUSTOMER', entityId: 'cli_1', desktopCustomerId: '7' });
+		expect(Object.keys((await clienteOk.json()) as Obj).sort()).toEqual(
+			[...CONTRATO_SYNC.respuestas['200'].CUSTOMER].sort()
+		);
+	});
+
+	it('400 y 404', async () => {
+		const badRequest = await ack({
+			entity: 'RESERVATION',
+			entityId: 'res_1',
+			desktopCustomerId: 'abc'
+		});
+		expect(Object.keys((await badRequest.json()) as Obj).sort()).toEqual(
+			[...CONTRATO_SYNC.respuestas['400']].sort()
+		);
+
+		state.reserva = null;
+		const notFound = await ack({ entity: 'RESERVATION', entityId: 'res_x' });
+		expect(Object.keys((await notFound.json()) as Obj).sort()).toEqual(
+			[...CONTRATO_SYNC.respuestas['404']].sort()
+		);
 	});
 });
