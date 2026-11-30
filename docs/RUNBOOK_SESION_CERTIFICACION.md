@@ -311,6 +311,9 @@ Si no está en pantalla o en un `requestId` verificable, no existe para el acta.
   escriben `SyncLog`; solo `APROBADO` y «reserva cancelada» lo hacen. No es un
   fallo de la sesión.
 - `GET /api/cron/p2p-check-pending` exige `Authorization: Bearer $CRON_SECRET` en todos los entornos; Vercel Cron añade la cabecera sola cuando el secreto existe. `?test=true` solo se acepta con `NODE_ENV` distinto de `production`.
+- `vercel.json` programa `p2p-check-pending` **una vez al día** (`0 8 * * *`, 08:00 UTC / 03:00 Colombia):
+  es el barrido de contingencia que pidió Evertec el 30-nov-2026. La actualización normal de estados
+  llega por la URL de Notificación; no hay sondeo cada 10 minutos.
 - Una notificación de re-tokenización no se puede asociar al pago: el `Payment`
   no guarda el `requestId` de esa sesión hasta que existe `create-session`. La
   trazabilidad de esas sesiones vive en el `SyncLog`.
