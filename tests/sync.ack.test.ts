@@ -1,0 +1,166 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Cookies } from '@sveltejs/kit';
+
+/**
+ * ACK del mostrador (`POST /api/sync`).
+ *
+ * Regresión: el ACK escribía `synced`, `syncedAt` y `desktopRef` sin mirar a qué
+ * contrato estaba vinculada ya la reserva. Un ACK tardío (reintento, lote
+ * viejo, dos mostradores) con otro `desktopRef` reasignaba la reserva web a un
+ * contrato local ajeno en silencio. Ahora el ACK confirma el vínculo que ya
+ * existe y, si no coincide, responde 409 sin tocar nada.
+ */
+
+type Obj = Record<string, unknown>;
+
+const state = vi.hoisted(() => ({
+	reserva: null as Obj | null,
+	updates: [] as Obj[],
+	customerUpdates: [] as Obj[],
+	logs: [] as Obj[]
+}));
+
+vi.mock('#lib/server/adminAuth.js', () => ({
+	verifySyncToken: () => true,
+	isUserAdmin: () => false
+}));
+
+vi.mock('#lib/server/db.js', () => ({
+	db: {
+		reservation: {
+			findUnique: async (args: Obj) => {
+				const where = args.where as Obj;
+				if (!state.reserva || state.reserva.id !== where.id) return null;
+				return state.reserva;
+			},
+			update: async (args: Obj) => {
+				state.updates.push(args);
+				return { ...(state.reserva as Obj), ...(args.data as Obj) };
+			}
+		},
+		customer: {
+			update: async (args: Obj) => {
+				state.customerUpdates.push(args);
+				return args.data;
+			}
+		},
+		syncLog: {
+			create: async (args: Obj) => {
+				state.logs.push(args);
+				return args;
+			}
+		}
+	}
+}));
+
+const { POST } = (await import('../src/routes/api/sync/+server.js')) as unknown as {
+	POST: Handler;
+};
+
+type Handler = (ctx: { request: Request; cookies: Cookies }) => Promise<Response>;
+
+const cookies = { get: vi.fn(), set: vi.fn(), delete: vi.fn() } as unknown as Cookies;
+
+function ack(body: Obj): Promise<Response> {
+	return POST({
+		request: new Request('http://localhost/api/sync', {
+			method: 'POST',
+			body: JSON.stringify(body)
+		}),
+		cookies
+	});
+}
+
+const reserva = (extra: Obj = {}): Obj => ({
+	id: 'res_1',
+	code: 'DIN-2026-0042',
+	customerId: 'cli_1',
+	desktopRef: null,
+	...extra
+});
+
+beforeEach(() => {
+	state.reserva = reserva();
+	state.updates = [];
+	state.customerUpdates = [];
+	state.logs = [];
+});
+
+describe('POST /api/sync — el ACK confirma el vínculo, no lo reasigna', () => {
+	it('rechaza con 409 un ACK con otro desktopRef y deja rastro', async () => {
+		state.reserva = reserva({ desktopRef: 'RES-FB-42' });
+
+		const res = await ack({
+			entity: 'RESERVATION',
+			entityId: 'res_1',
+			desktopRef: 'RES-FB-99'
+		});
+		const body = (await res.json()) as Obj;
+
+		expect(res.status).toBe(409);
+		expect(body.ok).toBe(false);
+		expect(body.expectedDesktopRef).toBe('RES-FB-42');
+		expect(body.receivedDesktopRef).toBe('RES-FB-99');
+		// Ni la reserva ni el cliente se tocan: el vínculo sigue siendo el bueno.
+		expect(state.updates).toHaveLength(0);
+		expect(state.customerUpdates).toHaveLength(0);
+		expect(state.logs).toHaveLength(1);
+		const log = state.logs[0].data as Obj;
+		expect(log.status).toBe('FAILED');
+		expect(String(log.message)).toContain('RES-FB-42');
+		expect(String(log.message)).toContain('RES-FB-99');
+	});
+
+	it('es idempotente: el mismo ref se vuelve a confirmar sin conflicto', async () => {
+		state.reserva = reserva({ desktopRef: 'RES-FB-42' });
+
+		const res = await ack({
+			entity: 'RESERVATION',
+			entityId: 'res_1',
+			desktopRef: 'RES-FB-42',
+			desktopCustomerId: '7'
+		});
+
+		expect(res.status).toBe(200);
+		expect(state.updates).toHaveLength(1);
+		expect(state.updates[0].data).toMatchObject({ synced: true, desktopRef: 'RES-FB-42' });
+		// El id del mostrador se guarda como número, no como texto.
+		expect(state.customerUpdates[0].data).toMatchObject({ desktopId: 7 });
+	});
+
+	it('asigna el vínculo cuando la reserva todavía no tenía ninguno', async () => {
+		const res = await ack({
+			entity: 'RESERVATION',
+			entityId: 'res_1',
+			desktopRef: 'RES-FB-42'
+		});
+
+		expect(res.status).toBe(200);
+		expect(state.updates).toHaveLength(1);
+		expect(state.updates[0].data).toMatchObject({ synced: true, desktopRef: 'RES-FB-42' });
+		expect(state.logs[0].data).toMatchObject({ status: 'SYNCED' });
+	});
+
+	it('rechaza con 400 un desktopCustomerId que no es entero positivo', async () => {
+		const res = await ack({
+			entity: 'RESERVATION',
+			entityId: 'res_1',
+			desktopRef: 'RES-FB-42',
+			desktopCustomerId: 'abc'
+		});
+
+		expect(res.status).toBe(400);
+		expect(state.updates).toHaveLength(0);
+		expect(state.customerUpdates).toHaveLength(0);
+		expect(state.logs).toHaveLength(0);
+	});
+
+	it('responde 404 si la reserva no existe, sin escribir nada', async () => {
+		state.reserva = null;
+
+		const res = await ack({ entity: 'RESERVATION', entityId: 'res_x', desktopRef: 'RES-FB-42' });
+
+		expect(res.status).toBe(404);
+		expect(state.updates).toHaveLength(0);
+	});
+});

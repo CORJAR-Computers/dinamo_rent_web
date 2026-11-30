@@ -176,7 +176,22 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
     } = b || {};
 
     if (entityId && entity) {
-      const desktopRef = providedRef || `DESK-${Math.floor(100000 + Math.random() * 900000)}`;
+      const desktopRef = (providedRef || '').trim() || `DESK-${Math.floor(100000 + Math.random() * 900000)}`;
+
+      // `Number('abc')` es NaN y Firebird no lo acepta: se valida antes de escribir.
+      const idClienteMostrador =
+        desktopCustomerId === undefined || desktopCustomerId === null || desktopCustomerId === ''
+          ? null
+          : Number(desktopCustomerId);
+      if (
+        idClienteMostrador !== null &&
+        (!Number.isInteger(idClienteMostrador) || idClienteMostrador <= 0)
+      ) {
+        return Response.json(
+          { ok: false, error: '`desktopCustomerId` debe ser un entero positivo.' },
+          { status: 400 }
+        );
+      }
 
       if (entity === 'RESERVATION') {
         const res = await db.reservation.findUnique({
@@ -186,6 +201,34 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 
         if (!res) {
           return Response.json({ ok: false, error: 'Reserva no encontrada' }, { status: 404 });
+        }
+
+        // El ACK confirma un vínculo, no lo reasigna. Si la reserva ya está
+        // ligada a un contrato del mostrador, un ACK tardío con otro
+        // `desktopRef` la movería a un contrato ajeno sin que nadie lo note
+        // (y el mostrador seguiría facturando contra el suyo). Se rechaza y
+        // queda el rastro en `SyncLog` para poder revisarlo a mano.
+        const refActual = (res.desktopRef ?? '').trim();
+        if (refActual && refActual !== desktopRef) {
+          await db.syncLog.create({
+            data: {
+              entity: 'RESERVATION',
+              entityId,
+              action: 'UPDATE',
+              status: 'FAILED',
+              message: `ACK rechazado para ${res.code}: ya estaba vinculada a ${refActual} y llegó ${desktopRef}`,
+            },
+          });
+          return Response.json(
+            {
+              ok: false,
+              error: `La reserva ${res.code} ya está vinculada a ${refActual}. El ACK con ${desktopRef} no se aplicó.`,
+              desktopRef: refActual,
+              expectedDesktopRef: refActual,
+              receivedDesktopRef: desktopRef,
+            },
+            { status: 409 }
+          );
         }
 
         await db.reservation.update({
@@ -198,11 +241,11 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
         });
 
         // Si el software de escritorio envió el id_cliente de Firebird, vincular al cliente maestro
-        if (desktopCustomerId && res.customerId) {
+        if (idClienteMostrador !== null && res.customerId) {
           await db.customer.update({
             where: { id: res.customerId },
             data: {
-              desktopId: Number(desktopCustomerId),
+              desktopId: idClienteMostrador,
               syncedWithDesktop: true,
             },
           });
@@ -214,7 +257,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
             entityId,
             action: 'UPDATE',
             status: 'SYNCED',
-            message: `Reserva ${res.code} sincronizada con contrato Firebird ${desktopRef}${desktopCustomerId ? ` (Cliente ID: ${desktopCustomerId})` : ''}`,
+            message: `Reserva ${res.code} sincronizada con contrato Firebird ${desktopRef}${idClienteMostrador !== null ? ` (Cliente ID: ${idClienteMostrador})` : ''}`,
             syncedAt: new Date(),
           },
         });
@@ -223,16 +266,16 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
           ok: true,
           message: 'Sincronizado con software de escritorio',
           desktopRef,
-          desktopCustomerId: desktopCustomerId || null,
+          desktopCustomerId: idClienteMostrador,
         });
       }
 
       if (entity === 'CUSTOMER') {
-        if (desktopCustomerId) {
+        if (idClienteMostrador !== null) {
           await db.customer.update({
             where: { id: entityId },
             data: {
-              desktopId: Number(desktopCustomerId),
+              desktopId: idClienteMostrador,
               syncedWithDesktop: true,
             },
           });
