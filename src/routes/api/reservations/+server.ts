@@ -16,6 +16,7 @@ import { currentTermsConsent } from '#lib/server/termsConsent.js';
 import { PICKUP_LOCATIONS, normalizePickupLocation } from '#lib/data/fleet.js';
 import { validateDocumentNumber, normalizeDocType } from '#lib/utils/documentValidation.js';
 import { checkRateLimit } from '#lib/server/rateLimit.js';
+import { validarImagenDataUrl } from '#lib/server/imageData.js';
 import {
   PUBLIC_RESERVATION_SELECT,
   PUBLIC_LOOKUP_RATE_LIMIT,
@@ -181,6 +182,19 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
         },
         { status: 400 }
       );
+    }
+
+    // Cédula, licencia y firma llegan como data URL del navegador: se acota el
+    // tipo y el tamaño antes de tocar la base (ver `imageData.ts`).
+    const imagenes = {
+      docPhotoUrl: validarImagenDataUrl(docPhotoUrl, 'docPhotoUrl'),
+      licensePhotoUrl: validarImagenDataUrl(licensePhotoUrl, 'licensePhotoUrl'),
+      signatureDataUrl: validarImagenDataUrl(signatureDataUrl, 'signatureDataUrl'),
+    };
+    for (const [campo, imagen] of Object.entries(imagenes)) {
+      if (imagen.error) {
+        return Response.json({ ok: false, error: imagen.error, field: campo }, { status: 400 });
+      }
     }
 
     const termsConsent = currentTermsConsent();
@@ -361,9 +375,9 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
           status: 'PENDIENTE',
           insurancePlan: plan,
           extras: extras || {},
-          signatureDataUrl: signatureDataUrl || null,
-          docPhotoUrl: docPhotoUrl || null,
-          licensePhotoUrl: licensePhotoUrl || null,
+          signatureDataUrl: imagenes.signatureDataUrl.valor,
+          docPhotoUrl: imagenes.docPhotoUrl.valor,
+          licensePhotoUrl: imagenes.licensePhotoUrl.valor,
           notes: notes || null,
           termsVersion: termsConsent.version,
           termsHash: termsConsent.hash,
