@@ -240,15 +240,35 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
           },
         });
 
-        // Si el software de escritorio envió el id_cliente de Firebird, vincular al cliente maestro
+        // Si el software de escritorio envió el id_cliente de Firebird, vincular al
+        // cliente maestro. Mismo criterio que en el ACK de CUSTOMER: un cliente ya
+        // ligado a otro id no se reasigna en silencio; la reserva sí se confirma
+        // (su vínculo es el suyo) pero el choque queda como fila FAILED.
         if (idClienteMostrador !== null && res.customerId) {
-          await db.customer.update({
+          const cliente = await db.customer.findUnique({
             where: { id: res.customerId },
-            data: {
-              desktopId: idClienteMostrador,
-              syncedWithDesktop: true,
-            },
+            select: { id: true, docNumber: true, desktopId: true },
           });
+
+          if (cliente && cliente.desktopId !== null && cliente.desktopId !== idClienteMostrador) {
+            await db.syncLog.create({
+              data: {
+                entity: 'CUSTOMER',
+                entityId: res.customerId,
+                action: 'UPDATE',
+                status: 'FAILED',
+                message: `ACK rechazado para el cliente ${cliente.docNumber ?? res.customerId}: ya estaba vinculado a ${cliente.desktopId} y llegó ${idClienteMostrador} (reserva ${res.code})`,
+              },
+            });
+          } else if (cliente) {
+            await db.customer.update({
+              where: { id: res.customerId },
+              data: {
+                desktopId: idClienteMostrador,
+                syncedWithDesktop: true,
+              },
+            });
+          }
         }
 
         await db.syncLog.create({
@@ -272,6 +292,40 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 
       if (entity === 'CUSTOMER') {
         if (idClienteMostrador !== null) {
+          const cliente = await db.customer.findUnique({
+            where: { id: entityId },
+            select: { id: true, docNumber: true, desktopId: true },
+          });
+
+          if (!cliente) {
+            return Response.json({ ok: false, error: 'Cliente no encontrado' }, { status: 404 });
+          }
+
+          // Igual que en la reserva: el ACK confirma el vínculo del cliente
+          // maestro, no lo reasigna. Un ACK tardío con otro id de Firebird
+          // apuntaría todas sus reservas web a un cliente ajeno del mostrador.
+          if (cliente.desktopId !== null && cliente.desktopId !== idClienteMostrador) {
+            await db.syncLog.create({
+              data: {
+                entity: 'CUSTOMER',
+                entityId,
+                action: 'UPDATE',
+                status: 'FAILED',
+                message: `ACK rechazado para el cliente ${cliente.docNumber ?? entityId}: ya estaba vinculado a ${cliente.desktopId} y llegó ${idClienteMostrador}`,
+              },
+            });
+            return Response.json(
+              {
+                ok: false,
+                error: `El cliente ${cliente.docNumber ?? entityId} ya está vinculado a ${cliente.desktopId}. El ACK con ${idClienteMostrador} no se aplicó.`,
+                desktopCustomerId: cliente.desktopId,
+                expectedDesktopCustomerId: cliente.desktopId,
+                receivedDesktopCustomerId: idClienteMostrador,
+              },
+              { status: 409 }
+            );
+          }
+
           await db.customer.update({
             where: { id: entityId },
             data: {
@@ -279,7 +333,23 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
               syncedWithDesktop: true,
             },
           });
-          return Response.json({ ok: true, message: 'Cliente sincronizado con mostrador' });
+
+          await db.syncLog.create({
+            data: {
+              entity: 'CUSTOMER',
+              entityId,
+              action: 'UPDATE',
+              status: 'SYNCED',
+              message: `Cliente ${cliente.docNumber ?? entityId} vinculado al cliente Firebird ${idClienteMostrador}`,
+              syncedAt: new Date(),
+            },
+          });
+
+          return Response.json({
+            ok: true,
+            message: 'Cliente sincronizado con mostrador',
+            desktopCustomerId: idClienteMostrador,
+          });
         }
       }
     }

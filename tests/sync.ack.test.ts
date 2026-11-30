@@ -15,6 +15,7 @@ type Obj = Record<string, unknown>;
 
 const state = vi.hoisted(() => ({
 	reserva: null as Obj | null,
+	cliente: null as Obj | null,
 	updates: [] as Obj[],
 	customerUpdates: [] as Obj[],
 	logs: [] as Obj[]
@@ -39,6 +40,11 @@ vi.mock('#lib/server/db.js', () => ({
 			}
 		},
 		customer: {
+			findUnique: async (args: Obj) => {
+				const where = args.where as Obj;
+				if (!state.cliente || state.cliente.id !== where.id) return null;
+				return state.cliente;
+			},
 			update: async (args: Obj) => {
 				state.customerUpdates.push(args);
 				return args.data;
@@ -79,8 +85,16 @@ const reserva = (extra: Obj = {}): Obj => ({
 	...extra
 });
 
+const cliente = (extra: Obj = {}): Obj => ({
+	id: 'cli_1',
+	docNumber: '1020304050',
+	desktopId: null,
+	...extra
+});
+
 beforeEach(() => {
 	state.reserva = reserva();
+	state.cliente = cliente();
 	state.updates = [];
 	state.customerUpdates = [];
 	state.logs = [];
@@ -162,5 +176,93 @@ describe('POST /api/sync — el ACK confirma el vínculo, no lo reasigna', () =>
 
 		expect(res.status).toBe(404);
 		expect(state.updates).toHaveLength(0);
+	});
+
+	it('no reasigna el cliente maestro si ya está vinculado a otro id', async () => {
+		state.cliente = cliente({ desktopId: 7 });
+
+		const res = await ack({
+			entity: 'RESERVATION',
+			entityId: 'res_1',
+			desktopRef: 'RES-FB-42',
+			desktopCustomerId: '9'
+		});
+
+		// La reserva sí se confirma (su vínculo es el suyo); el cliente no se toca.
+		expect(res.status).toBe(200);
+		expect(state.updates).toHaveLength(1);
+		expect(state.customerUpdates).toHaveLength(0);
+		const fallo = state.logs.map((l) => l.data as Obj).find((l) => l.status === 'FAILED');
+		expect(fallo).toMatchObject({ entity: 'CUSTOMER' });
+		expect(String(fallo?.message)).toContain('7');
+		expect(String(fallo?.message)).toContain('9');
+	});
+});
+
+describe('POST /api/sync — ACK de CUSTOMER confirma el vínculo, no lo reasigna', () => {
+	it('rechaza con 409 un ACK con otro id de Firebird y deja rastro', async () => {
+		state.cliente = cliente({ desktopId: 7 });
+
+		const res = await ack({
+			entity: 'CUSTOMER',
+			entityId: 'cli_1',
+			desktopCustomerId: '9'
+		});
+		const body = (await res.json()) as Obj;
+
+		expect(res.status).toBe(409);
+		expect(body.ok).toBe(false);
+		expect(body.expectedDesktopCustomerId).toBe(7);
+		expect(body.receivedDesktopCustomerId).toBe(9);
+		// El vínculo bueno no se toca.
+		expect(state.customerUpdates).toHaveLength(0);
+		expect(state.logs).toHaveLength(1);
+		const log = state.logs[0].data as Obj;
+		expect(log).toMatchObject({ entity: 'CUSTOMER', entityId: 'cli_1', status: 'FAILED' });
+		expect(String(log.message)).toContain('1020304050');
+		// El mensaje nombra el id vigente y el que llegó: reconstruible sin la BD.
+		expect(String(log.message)).toContain('7');
+		expect(String(log.message)).toContain('9');
+	});
+
+	it('es idempotente: el mismo id se vuelve a confirmar sin conflicto', async () => {
+		state.cliente = cliente({ desktopId: 7 });
+
+		const res = await ack({
+			entity: 'CUSTOMER',
+			entityId: 'cli_1',
+			desktopCustomerId: '7'
+		});
+
+		expect(res.status).toBe(200);
+		expect(state.customerUpdates).toHaveLength(1);
+		expect(state.customerUpdates[0].data).toMatchObject({ desktopId: 7, syncedWithDesktop: true });
+		expect(state.logs[0].data).toMatchObject({ entity: 'CUSTOMER', status: 'SYNCED' });
+	});
+
+	it('asigna el vínculo cuando el cliente todavía no tenía ninguno', async () => {
+		const res = await ack({
+			entity: 'CUSTOMER',
+			entityId: 'cli_1',
+			desktopCustomerId: '7'
+		});
+
+		expect(res.status).toBe(200);
+		expect(state.customerUpdates[0].data).toMatchObject({ desktopId: 7 });
+		expect(state.logs[0].data).toMatchObject({ status: 'SYNCED' });
+	});
+
+	it('responde 404 si el cliente no existe, sin escribir nada', async () => {
+		state.cliente = null;
+
+		const res = await ack({
+			entity: 'CUSTOMER',
+			entityId: 'cli_x',
+			desktopCustomerId: '7'
+		});
+
+		expect(res.status).toBe(404);
+		expect(state.customerUpdates).toHaveLength(0);
+		expect(state.logs).toHaveLength(0);
 	});
 });
