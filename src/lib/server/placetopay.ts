@@ -294,6 +294,19 @@ export function sanitizeGatewayText(val: unknown, maxLength = 200): string {
 }
 
 /**
+ * Medios de pago admitidos en la pasarela (`P2P_PAYMENT_METHODS`, códigos
+ * Evertec separados por coma).
+ *
+ * Por defecto solo tarjetas internacionales (crédito/débito): la tokenización
+ * de garantía necesita un instrumento de tarjeta, así que se excluyen PSE,
+ * Nequi y transferencias. Aplica a la sesión de pago y a la de tokenización
+ * pura (`createSubscriptionSession`), que antes aceptaba cualquier medio.
+ */
+function paymentMethodsPermitidos(): string {
+  return process.env.P2P_PAYMENT_METHODS?.trim() || 'visa,master,amex';
+}
+
+/**
  * Crea una sesión de pago con tokenización en Place to Pay (Evertec).
  * La suscripción se pide con `payment.subscribe: true` (no con el bloque raíz
  * `subscription`, que la pasarela rechaza cuando hay cobro y suscripción a la vez).
@@ -348,15 +361,12 @@ export async function createPaymentSession(
   // al mismo tiempo para evitar el conflicto "No se puede realizar un pago y una subscripción al mismo tiempo".
   const shouldSubscribe = req.enableSubscription !== false;
 
-  // Restricción de medios de pago: únicamente tarjetas internacionales (crédito/débito)
-  // para garantizar la tokenización de garantía y excluir PSE, Nequi o transferencias.
-  const allowedPaymentMethods =
-    process.env.P2P_PAYMENT_METHODS?.trim() || 'visa,master,amex';
-
   const payload: Record<string, unknown> = {
     auth,
     locale: 'es_CO',
-    paymentMethod: allowedPaymentMethods,
+    // Restricción de medios de pago: únicamente tarjetas internacionales
+    // (crédito/débito) para garantizar la tokenización de garantía.
+    paymentMethod: paymentMethodsPermitidos(),
     buyer: {
       name: cleanNames,
       surname: cleanLastnames,
@@ -469,6 +479,9 @@ export async function createSubscriptionSession(
   const payload = {
     auth,
     locale: 'es_CO',
+    // Misma restricción que la sesión de pago: sin ella la tokenización
+    // admitía PSE o Nequi, que no producen tarjeta de garantía.
+    paymentMethod: paymentMethodsPermitidos(),
     buyer: {
       name: cleanNames,
       surname: cleanLastnames,
