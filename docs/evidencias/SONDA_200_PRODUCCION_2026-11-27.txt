@@ -1,3 +1,7 @@
+NOTA (2026-11-30): superado por docs/evidencias/SONDA_PRODUCCION_2026-11-30.txt,
+tomado en el dominio nuevo (www.dinamorentacar.co) con la programación vigente
+(sonda cada 10 min + salud del feed diaria). Este registro no se reescribe.
+
 Evidencia — Sonda de contingencia P2P (QuerySession) ejecutada en Production
 ================================================================================
 
