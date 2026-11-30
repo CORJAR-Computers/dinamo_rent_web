@@ -16,9 +16,9 @@
 > **Estado actual en resumen (29-nov-2026):**
 > - **Certificación Evertec:** código listo y validado; pendiente únicamente el corte externo (`P2P_ENV=prod` + credenciales productivas en Vercel, URL de notificación en cuenta prod de Evertec, rotación de `ADMIN_PASSWORD` y facturación Neon — ver [`PLAN_CORTE_PRODUCCION.md`](PLAN_CORTE_PRODUCCION.md)).
 > - **Sincronización Fase A (Web):** desplegada en producción (PR #36 en `main`, `https://www.dinamorentacar.co/api/sync/events` → HTTP 200), migraciones Neon aplicadas y verificadas.
-> - **Plan Pro Vercel (`dinamo-corjar/dinamo-rent-a-car`):** activo; la sonda `p2p-check-pending` corre cada **10 minutos** (`*/10 * * * *`) y `sync-feed-health` a diario (`0 7 * * *`).
+> - **Plan Pro Vercel (`dinamo-corjar/dinamo-rent-a-car`):** activo; la sonda `p2p-check-pending` corre **una vez al día a las 08:00 UTC** (`0 8 * * *`) y `sync-feed-health` a diario (`0 7 * * *`).
 > - **Sincronización Fase B (Escritorio):** implementada en `D:\dinamo_rent_tr` (PR #48 `feat/fase-b-sync-web`), con URL y token movidos a `[web_sync]` en `config.ini`. Tras el release del ERP y su configuración en mostrador, rotar `DESKTOP_SYNC_TOKEN` en Vercel.
-> - **Actualización 30-nov-2026:** migraciones web verificadas al día en producción (`prisma migrate status` → *up to date*, 9 migraciones); Vercel despliega desde `main` sin redeploy manual (último `03b7f8b` en `success` el 30-nov 00:39 UTC); la sonda corre **cada 10 minutos** más el chequeo diario del feed (`*/10` y `0 7`, dos tareas en `vercel.json`); y el correo con los datos de producción **se envió a Evertec el 29-nov-2026** (§6.4), con el punto 5 pendiente de una nota de corrección.
+> - **Actualización 30-nov-2026:** migraciones web verificadas al día en producción (`prisma migrate status` → *up to date*, 9 migraciones); Vercel despliega desde `main` sin redeploy manual (último `03b7f8b` en `success` el 30-nov 00:39 UTC); la sonda corre **una vez al día a las 08:00 UTC** más el chequeo diario del feed (`0 8` y `0 7`, dos tareas en `vercel.json`; el 30-nov-2026 se eliminó la recurrencia de 10 min a pedido de Evertec); y el correo con los datos de producción **se envió a Evertec el 29-nov-2026** (§6.4) y su respuesta del 30-nov-2026 resolvió el punto 5 (programación de la sonda).
 
 ---
 
@@ -56,13 +56,13 @@ Se superaron y blindaron las 4 observaciones principales formuladas por el anali
      - **Firma SHA-1 y SHA-256:** se acepta `SHA1(requestId + status.status + status.date + P2P_TRAN_KEY)` en hex sin prefijo (40 caracteres) y el formato nuevo `sha256:<64 hex>`, que usa SHA-256 sobre la misma cadena. El prefijo elige el algoritmo, se exige que la firma sea hexadecimal y la comparación es con `timingSafeEqual`. Firma ausente, mal formada o calculada con otro secreto → 401 sin tocar la base de datos. Evertec puede activar SHA-256 en la cuenta sin ventana de 401.
      - **Estado:** nunca se toma del cuerpo de la notificación; solo se aplica lo que confirma `QuerySession`. Si la pasarela no puede confirmarlo, se responde 502 para que Evertec reintente.
      - **Idempotencia:** si el pago ya está `APROBADO`, la notificación repetida responde 200 con `duplicate: true` sin reescribir pago ni reserva. Si la reserva está `CANCELADA`, un `APPROVED` tardío no la revive: se registra un `SyncLog` de auditoría (`ignored: RESERVA_CANCELADA`) y se responde 200 para detener los reintentos.
-  2. **Sonda de contingencia:** `GET /api/cron/p2p-check-pending`, configurada en `vercel.json` cada **10 minutos** (`*/10 * * * *`, habilitado al pasar al plan Pro de Vercel en `dinamo-corjar`; `sync-feed-health` corre a diario a las `0 7 * * *`):
+  2. **Sonda de contingencia:** `GET /api/cron/p2p-check-pending`, configurada en `vercel.json` con **un único barrido cada 24 h** (`0 8 * * *`, 08:00 UTC / 03:00 Colombia; el ajuste que pidió Evertec el 30-nov-2026 porque la URL de Notificación es el mecanismo principal; `sync-feed-health` corre a diario a las `0 7 * * *`):
      ```json
      {
        "crons": [
          {
            "path": "/api/cron/p2p-check-pending",
-           "schedule": "*/10 * * * *"
+           "schedule": "0 8 * * *"
          },
          {
            "path": "/api/cron/sync-feed-health",
@@ -228,7 +228,7 @@ El esquema en `prisma/schema.prisma` (PostgreSQL en Neon) incluye:
 | Dominio | `dinamorentacar.com` y `www.dinamorentacar.com` adjuntos al proyecto, con `project.verified: true` y `domainOwnership: current-scope`. Ambos alias apuntan al despliegue de producción vigente |
 | Enlace local al proyecto | `vercel link` re-ejecutado contra `dinamo-corjar/dinamo-rent-a-car`; `.vercel/project.json` actualizado con el `orgId` del team de Dinamo |
 | Repositorio | Link de Git intacto: `CORJAR-Computers/dinamo_rent_web`, rama `main` |
-| Cron | Tras el traspaso sigue habiendo **1** tarea: `/api/cron/p2p-check-pending` con `0 8 * * *` (08:00 UTC / 03:00 Colombia). ⚠️ **Superado el 29-nov-2026:** al pasar a plan Pro quedaron **dos** tareas y la sonda pasó a `*/10 * * * *` (cada 10 minutos), con `sync-feed-health` diaria en `0 7 * * *` (commit `4256d88`). Vale lo que diga `vercel.json` en `main` |
+| Cron | Tras el traspaso había **1** tarea: `/api/cron/p2p-check-pending` con `0 8 * * *` (08:00 UTC / 03:00 Colombia). **Estado actual (30-nov-2026):** dos tareas, `p2p-check-pending` `0 8 * * *` (barrido único cada 24 h) y `sync-feed-health` `0 7 * * *`; entre el 29 y el 30-nov la sonda corrió cada 10 minutos (`*/10`, commit `4256d88`) hasta que Evertec pidió eliminar esa recurrencia. Vale lo que diga `vercel.json` en `main` |
 | Variables de entorno | **11 en Production**: las 10 heredadas (`DATABASE_URL`, `DIRECT_URL`, `ADMIN_PASSWORD`, `ADMIN_SECRET`, `DESKTOP_SYNC_TOKEN`, `P2P_ENV`, `P2P_RETURN_URL`, `P2P_NOTIFICATION_URL`, `P2P_LOGIN`, `P2P_TRAN_KEY`) más `CRON_SECRET` |
 | `CRON_SECRET` | Creado el 27-nov-2026 (32 bytes aleatorios, cargado por stdin, tipo **Secret**, valor nunca impreso ni versionado). Sonda verificada por HTTP: **401** sin cabecera y **200** con `Authorization: Bearer …` → `{"ok":true,…}`. Evidencia en [`evidencias/SONDA_200_PRODUCCION_2026-11-27.txt`](evidencias/SONDA_200_PRODUCCION_2026-11-27.txt) |
 | Despliegue productivo | Redesplegado el 27-nov-2026 (`dpl_2PRM6ps31CJ4ViYzCVUJhjzMvYcz` → `dinamo-rent-a-ajl4et3bw-dinamo-corjar.vercel.app`), aliasado a `dinamorentacar.com` y `www` |
@@ -283,7 +283,7 @@ Se envió a Julián Esteban Guerrero Guzmán (copia Laura Calle Ávila) desde `g
 
 **Pendiente de Evertec:** esas cuatro respuestas, y en particular la URL registrada y las credenciales. Con ellas se hace la prueba de punta a punta en producción y se envía la evidencia prometida (`requestId`, hora de llegada y registro del webhook).
 
-**El punto 5 del correo quedó inexacto.** Describe `p2p-check-pending` como `0 8 * * *` y «la única entrada programada», cuando `vercel.json` en `main` tiene **dos** tareas desde el commit `4256d88` (29-nov, 10:05): `p2p-check-pending` `*/10 * * * *` y `sync-feed-health` `0 7 * * *`. Si la captura adjunta muestra el bloque `crons` real, el anexo contradice al texto justo en el punto que Evertec cuestionó durante la certificación. La decisión tomada es enviar una nota corta de corrección y **mantener** la conciliación cada 10 minutos (una diaria retrasaría hasta 24 h la confirmación de un pago).
+**El punto 5 del correo quedó inexacto.** Describe `p2p-check-pending` como `0 8 * * *` y «la única entrada programada», cuando `vercel.json` en `main` tenía entonces **dos** tareas desde el commit `4256d88` (29-nov, 10:05): `p2p-check-pending` `*/10 * * * *` y `sync-feed-health` `0 7 * * *`. Si la captura adjunta muestra el bloque `crons` real, el anexo contradice al texto justo en el punto que Evertec cuestionó durante la certificación. **Resuelto el 30-nov-2026:** Evertec respondió pidiendo un único barrido general cada 24 h, así que la recurrencia de 10 minutos se eliminó y la sonda quedó en `0 8 * * *`; el mismo correo confirma que `sync-feed-health` no entra en la observación por ser validación interna web → ERP. Queda pendiente enviar la captura del programador y el log de una ejecución diaria.
 
 **Evidencia del despliegue:** [`evidencias/SONDA_PRODUCCION_2026-11-30.txt`](evidencias/SONDA_PRODUCCION_2026-11-30.txt), con las sondas del 30-nov contra `www.dinamorentacar.co` y la nota de que supera el registro del 27-nov (tomado contra el alias `.com` y con la programación diaria vigente entonces). No incluye un `200` de la sonda porque ese requiere `CRON_SECRET` y `P2P_ENV=prod`.
 
