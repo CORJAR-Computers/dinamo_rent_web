@@ -1,17 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  extensionPii,
-  hashDocumento,
-  hashEmail,
-  descifrar,
-} from "../src/lib/server/pii.js";
+import { hashDocumento, hashEmail, descifrar } from "../src/lib/server/pii.js";
+import { crearPrismaFalso } from "./helpers/fakePrisma.js";
 
 /**
  * Composición del cifrado con las rutas reales.
  *
  * Los tests de `pii.test.ts` cubren la transformación; este monta un Prisma de
- * mentira que aplica la misma extensión sobre un almacén en memoria, para
- * comprobar lo que de verdad importa al negocio:
+ * mentira (`tests/helpers/fakePrisma.ts`, el mismo que usa el test del backfill)
+ * que aplica la misma extensión sobre un almacén en memoria, para comprobar lo
+ * que de verdad importa al negocio:
  *  - el feed que consume el ERP sigue entregando nombres y correos en claro,
  *    aunque en la base estén cifrados;
  *  - lo que se guarda al reservar es ciphertext y el índice ciego, y el mismo
@@ -40,106 +37,7 @@ vi.mock("$app/env/private", () => ({
   },
 }));
 
-/** Proyecta una fila según el `select` de Prisma (como haría la base). */
-function project(source: unknown, select?: Obj): unknown {
-  if (select === undefined) return source;
-  if (source === null || source === undefined) return null;
-  const out: Obj = {};
-  for (const [key, value] of Object.entries(select)) {
-    if (!(key in (source as Obj))) continue;
-    const nested =
-      value === true ? undefined : ((value as { select?: Obj }).select ?? {});
-    out[key] = project((source as Obj)[key], nested);
-  }
-  return out;
-}
-
-const store = { customers: [] as Obj[], reservations: [] as Obj[] };
-
-/** Ejecuta una operación pasando por la extensión real de Prisma. */
-function operar(
-  model: string,
-  args: Obj,
-  ejecutar: (a: Obj) => Promise<unknown>,
-) {
-  return extensionPii.query.$allModels.$allOperations({
-    model,
-    args,
-    query: (recibidos: Obj) => ejecutar(recibidos),
-  });
-}
-
-const fake = {
-  customer: {
-    async upsert(args: Obj) {
-      return operar("Customer", args, async (a) => {
-        const existente = store.customers.find(
-          (c) => c.docNumberHash === (a.where as Obj).docNumberHash,
-        );
-        if (existente) {
-          Object.assign(existente, a.update as Obj);
-          return { ...existente };
-        }
-        const fila = {
-          id: `cli_${store.customers.length + 1}`,
-          ...(a.create as Obj),
-        };
-        store.customers.push(fila);
-        return { ...fila };
-      });
-    },
-    async findUnique(args: Obj) {
-      return operar("Customer", args, async (a) => {
-        const fila = store.customers.find(
-          (c) => c.docNumberHash === (a.where as Obj).docNumberHash,
-        );
-        return fila ? { ...fila } : null;
-      });
-    },
-  },
-  reservation: {
-    async create(args: Obj) {
-      return operar("Reservation", args, async (a) => {
-        const fila = {
-          id: `res_${store.reservations.length + 1}`,
-          ...(a.data as Obj),
-        };
-        store.reservations.push(fila);
-        return { ...fila };
-      });
-    },
-    async findMany(args: Obj) {
-      return operar("Reservation", args, async (a) => {
-        const where = (a.where ?? {}) as {
-          syncRevision?: { gt?: number };
-        };
-        const desde = where.syncRevision?.gt ?? 0;
-        const select = a.select as Obj | undefined;
-        return store.reservations
-          .filter((r) => Number(r.syncRevision ?? 0) > desde)
-          .map((r) => {
-            const proyectada = project(r, select) as Obj;
-            // `select.customer` es una relación: se resuelve contra el almacén.
-            const rel = select?.customer as { select?: Obj } | undefined;
-            if (rel && r.customerId) {
-              const cliente = store.customers.find(
-                (c) => c.id === r.customerId,
-              );
-              if (cliente) proyectada.customer = project(cliente, rel.select);
-            }
-            return proyectada;
-          });
-      });
-    },
-  },
-  syncLog: {
-    findFirst: async () => null,
-    create: async (args: Obj) => args,
-  },
-  async $transaction(fn: (tx: unknown) => Promise<unknown>) {
-    return fn(fake);
-  },
-};
+const { fake, store, limpiar } = crearPrismaFalso();
 
 vi.mock("#lib/server/db.js", () => ({ db: fake, prisma: fake }));
 
@@ -149,8 +47,7 @@ const { GET: feed } =
   };
 
 beforeEach(() => {
-  store.customers.length = 0;
-  store.reservations.length = 0;
+  limpiar();
 });
 
 describe("cifrado — feed de sincronización con el ERP", () => {
@@ -175,7 +72,7 @@ describe("cifrado — feed de sincronización con el ERP", () => {
     expect(cliente.docNumberHash).toBe(hashDocumento("1020304050"));
     expect(cliente.emailHash).toBe(hashEmail("ana@example.com"));
 
-    		const reserva = (await fake.reservation.create({
+    const reserva = (await fake.reservation.create({
       data: {
         code: "DIN-2026-0001",
         customerId: store.customers[0].id,

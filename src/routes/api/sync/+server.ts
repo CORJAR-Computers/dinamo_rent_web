@@ -251,7 +251,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
         if (idClienteMostrador !== null && res.customerId) {
           const cliente = await db.customer.findUnique({
             where: { id: res.customerId },
-            select: { id: true, docNumber: true, desktopId: true },
+            select: { id: true, desktopId: true },
           });
 
           if (cliente && cliente.desktopId !== null && cliente.desktopId !== idClienteMostrador) {
@@ -261,7 +261,10 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
                 entityId: res.customerId,
                 action: 'UPDATE',
                 status: 'FAILED',
-                message: `ACK rechazado para el cliente ${cliente.docNumber ?? res.customerId}: ya estaba vinculado a ${cliente.desktopId} y llegó ${idClienteMostrador} (reserva ${res.code})`,
+                // Los mensajes de `SyncLog` van en texto plano a la base: el
+                // cliente se nombra por su id interno (y por el id de Firebird),
+                // nunca por el documento, que anularía el cifrado de la fila.
+                message: `ACK rechazado para el cliente web ${res.customerId}: ya estaba vinculado a ${cliente.desktopId} y llegó ${idClienteMostrador} (reserva ${res.code})`,
               },
             });
           } else if (cliente) {
@@ -298,7 +301,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
         if (idClienteMostrador !== null) {
           const cliente = await db.customer.findUnique({
             where: { id: entityId },
-            select: { id: true, docNumber: true, desktopId: true },
+            select: { id: true, desktopId: true },
           });
 
           if (!cliente) {
@@ -315,12 +318,12 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
                 entityId,
                 action: 'UPDATE',
                 status: 'FAILED',
-                message: `ACK rechazado para el cliente ${cliente.docNumber ?? entityId}: ya estaba vinculado a ${cliente.desktopId} y llegó ${idClienteMostrador}`,
+                message: `ACK rechazado para el cliente web ${entityId}: ya estaba vinculado a ${cliente.desktopId} y llegó ${idClienteMostrador}`,
               },
             });
             return Response.json(
               conflictoDeCliente(
-                `El cliente ${cliente.docNumber ?? entityId} ya está vinculado a ${cliente.desktopId}. El ACK con ${idClienteMostrador} no se aplicó.`,
+                `El cliente web ${entityId} ya está vinculado a ${cliente.desktopId}. El ACK con ${idClienteMostrador} no se aplicó.`,
                 cliente.desktopId,
                 idClienteMostrador
               ),
@@ -342,7 +345,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
               entityId,
               action: 'UPDATE',
               status: 'SYNCED',
-              message: `Cliente ${cliente.docNumber ?? entityId} vinculado al cliente Firebird ${idClienteMostrador}`,
+              message: `Cliente web ${entityId} vinculado al cliente Firebird ${idClienteMostrador}`,
               syncedAt: new Date(),
             },
           });
