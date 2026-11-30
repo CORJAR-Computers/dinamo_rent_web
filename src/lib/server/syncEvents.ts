@@ -24,6 +24,19 @@ export type SyncTransaction = Pick<Prisma.TransactionClient, '$queryRaw' | 'rese
 export const OPERATIONAL_STATUSES = ['CONFIRMADA', 'PAGADA', 'PENDIENTE'] as const;
 
 /**
+ * Estados que viajan en el feed incremental.
+ *
+ * Son los operativos más `CANCELADA`: una cancelación también es un cambio que
+ * el mostrador necesita ver, porque tiene la reserva local viva. Sin ella en el
+ * feed, el ERP se queda con una reserva que la web ya anuló y el operador cobra
+ * o entrega un vehículo por algo cancelado.
+ *
+ * `GET /api/sync?pending=true` sigue usando `OPERATIONAL_STATUSES`: el respaldo
+ * solo entrega lo que falta importar, y una cancelación no se importa.
+ */
+export const SYNC_EVENT_STATUSES = [...OPERATIONAL_STATUSES, 'CANCELADA'] as const;
+
+/**
  * Reserva el siguiente número de revisión global.
  *
  * Se llama siempre dentro de la transacción que escribe el cambio, para que

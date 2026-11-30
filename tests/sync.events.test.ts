@@ -164,13 +164,15 @@ describe('GET /api/sync/events — payload', () => {
 		expect(body.revision).toBeUndefined();
 	});
 
-	it('solo emite reservas operativas (no cerradas ni canceladas)', async () => {
+	it('emite las reservas operativas y las canceladas, no las cerradas', async () => {
 		state.rows = [reservation(3)];
 
 		await run('?since=0');
 
+		// `CANCELADA` viaja en el feed: el mostrador tiene la reserva local viva
+		// y necesita enterarse de que la web la anuló.
 		expect((state.findManyArgs[0].where as Obj).status).toEqual({
-			in: ['CONFIRMADA', 'PAGADA', 'PENDIENTE']
+			in: ['CONFIRMADA', 'PAGADA', 'PENDIENTE', 'CANCELADA']
 		});
 	});
 
