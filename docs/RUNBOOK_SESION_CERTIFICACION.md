@@ -314,6 +314,18 @@ Si no está en pantalla o en un `requestId` verificable, no existe para el acta.
 - `vercel.json` programa `p2p-check-pending` **una vez al día** (`0 8 * * *`, 08:00 UTC / 03:00 Colombia):
   es el barrido de contingencia que pidió Evertec el 30-nov-2026. La actualización normal de estados
   llega por la URL de Notificación; no hay sondeo cada 10 minutos.
+- **Evidencia de esa programación y su corrida (`npm run evidencia:cron`).** Se lanza **después**
+  de que el `vercel.json` diario esté desplegado y haya pasado al menos una corrida de las
+  08:00 UTC: el script no dispara nada, solo documenta lo ocurrido, con la sesión de `vercel`
+  ya autenticada (no hace falta pegar el secreto). Ventana por defecto `--since 24h`, que cubre
+  justo un barrido; se alarga (`--since 48h`) si la corrida quedó fuera de las últimas 24 h.
+  Escribe `docs/evidencias/EVIDENCIA_CRON_<fecha>.txt` con el listado de crons de Vercel y el
+  registro de peticiones de la ruta.
+- El informe sale **`INCOMPLETA`** (código 1) cuando: la programación registrada no es la de
+  `vercel.json` (falta desplegar), los crons están deshabilitados, no hay ninguna petición con
+  agente `vercel-cron/1.0` en la ventana (no ha corrido), hay más de una (sigue la recurrencia)
+  o la última no terminó con **HTTP 200**. El `.txt` se escribe igual y la línea `Estado:` dice
+  cuál falta; no se envía a Evertec hasta que diga `COMPLETA`.
 - Una notificación de re-tokenización no se puede asociar al pago: el `Payment`
   no guarda el `requestId` de esa sesión hasta que existe `create-session`. La
   trazabilidad de esas sesiones vive en el `SyncLog`.
