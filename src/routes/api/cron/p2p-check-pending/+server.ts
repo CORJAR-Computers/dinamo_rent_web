@@ -135,9 +135,9 @@ export const GET: RequestHandler = async ({ request, url }) => {
               },
             });
 
-            // Fase A: si la sonda trajo un token, la reserva entra al feed con
-            // revisión nueva, tomada en la misma transacción que el token.
-            if (query.token || payment.token) {
+            // Fase A: si la sonda trajo un token o aprobó el pago, la reserva entra
+            // al feed con revisión nueva, tomada en la misma transacción.
+            if (newStatus === 'APROBADO' || query.token || payment.token) {
               await bumpSyncRevision(txn, payment.reservationId);
             }
 

@@ -2,6 +2,7 @@ import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
 import { createPaymentSession, queryPaymentSession } from '#lib/server/placetopay.js';
 import { checkRateLimit } from '#lib/server/rateLimit.js';
+import { bumpSyncRevision } from '#lib/server/syncEvents.js';
 import { CONTACT_PHONES, WHATSAPP_NUMBER } from '#lib/data/contact.js';
 
 /**
@@ -92,12 +93,19 @@ export const POST: RequestHandler = async ({ request, url, getClientAddress }) =
               p2pSessionStatus: 'APPROVED',
               p2pStatusMessage: live.message,
               transactionId: live.authorization || pendingPayment.transactionId,
+              cardBrand: live.cardBrand || pendingPayment.cardBrand,
+              cardLast4: live.cardLast4 || pendingPayment.cardLast4,
+              token: live.token || pendingPayment.token,
+              tokenStatus: live.tokenStatus || (live.token ? 'ACTIVO' : pendingPayment.tokenStatus),
+              tokenValidUntil: live.tokenValidUntil || pendingPayment.tokenValidUntil,
+              tokenFranchise: live.tokenFranchise || live.cardBrand || pendingPayment.tokenFranchise,
             },
           });
           await txn.reservation.update({
             where: { id: reservation.id },
             data: { status: 'PAGADA' },
           });
+          await bumpSyncRevision(txn, reservation.id);
         });
 
         return Response.json(
