@@ -84,7 +84,7 @@ export const DELETE: RequestHandler = async ({ params, cookies }) => {
     // La cancelación se escribe junto con su revisión de sincronización: sin
     // revisión nueva el feed no la entrega y el mostrador se queda con la
     // reserva viva (y el operador cobrando o entregando por algo cancelado).
-    const reservation = await db.$transaction(async (txn) => {
+    await db.$transaction(async (txn) => {
       const cancelada = await txn.reservation.update({
         where: { id },
         data: { status: 'CANCELADA' },
