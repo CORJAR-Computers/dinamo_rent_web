@@ -3,6 +3,25 @@ import { db } from '#lib/server/db.js';
 import { verifySyncToken, isUserAdmin } from '#lib/server/adminAuth.js';
 import { OPERATIONAL_STATUSES } from '#lib/server/syncEvents.js';
 
+/**
+ * Página del respaldo `?pending=true`.
+ *
+ * Antes se pedían siempre las 50 reservas más antiguas sin sincronizar. Si esas
+ * 50 se quedaban atascadas (alguna que el ERP no consigue importar), las nuevas
+ * no se entregaban nunca: el ERP recibía una y otra vez la misma página vieja.
+ * Ahora se entregan las más recientes primero, de modo que cada consulta
+ * incluye lo recién creado, y el tamaño de página se puede ajustar.
+ */
+const DEFAULT_PENDING_LIMIT = 50;
+const MAX_PENDING_LIMIT = 200;
+
+function parsePendingLimit(raw: string | null): number | null {
+  if (raw === null || raw.trim() === '') return DEFAULT_PENDING_LIMIT;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > MAX_PENDING_LIMIT) return null;
+  return value;
+}
+
 export const GET: RequestHandler = async ({ url, request, cookies }) => {
   // Verificación estricta de autorización para sincronización o panel administrativo
   if (!verifySyncToken(request) && !isUserAdmin(cookies)) {
@@ -55,7 +74,18 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
 
     // Si la aplicación de escritorio solicita las reservas pendientes
     if (onlyPending) {
-      const pendingReservations = await db.reservation.findMany({
+      const limit = parsePendingLimit(url.searchParams.get('limit'));
+      if (limit === null) {
+        return Response.json(
+          {
+            ok: false,
+            error: `Límite inválido: \`limit\` debe ser un entero entre 1 y ${MAX_PENDING_LIMIT}.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const rows = await db.reservation.findMany({
         where: {
           synced: false,
           status: { in: [...OPERATIONAL_STATUSES] },
@@ -65,13 +95,20 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
           payment: true,
           customer: true,
         },
-        orderBy: { createdAt: 'asc' },
-        take: 50,
+        // Más recientes primero: una reserva atascada no puede tapar a las que
+        // se crean después. `id` desempata para que la página sea estable.
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
       });
+
+      // Una fila de más solo sirve para saber si queda respaldo pendiente.
+      const hasMore = rows.length > limit;
+      const pendingReservations = hasMore ? rows.slice(0, limit) : rows;
 
       return Response.json({
         ok: true,
         count: pendingReservations.length,
+        hasMore,
         reservations: pendingReservations,
       });
     }
