@@ -12,9 +12,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// Strict-Transport-Security (HSTS)
 	response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
 
-	// La CSP la emite SvelteKit desde `kit.csp` (vite.config.ts): necesita un
-	// nonce distinto por respuesta para sus scripts inline, y aquí no se puede
-	// conocer. Si se sumara un segundo header, el navegador aplicaría la
-	// intersección y bloquearía esos scripts.
+	// La CSP la emite SvelteKit desde la opción `csp` del plugin (vite.config.ts):
+	// lleva un nonce por respuesta y aquí no se conoce. Un segundo header haría
+	// que el navegador aplicara la intersección y bloqueara sus scripts.
 	return response;
 };
