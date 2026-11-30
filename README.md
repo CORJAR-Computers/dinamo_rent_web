@@ -159,6 +159,32 @@ npm run build
 
 ---
 
+## 🤝 Cómo contribuir a `main`
+
+`main` está protegida: **no se puede hacer push directo**. Todo cambio entra por rama + pull request. Esto no es una convención del equipo, es lo que GitHub aplica en el servidor:
+
+| Regla | Qué significa para ti |
+| --- | --- |
+| Check requerido **`svelte-check + guardia de contacto`** | El PR no se mergea hasta que ese check esté en verde sobre su último commit. El nombre es literal (sale de `check.yml`), no se renombra: si cambia, la protección se queda esperando un check que ya no existe y bloquea todos los merges. |
+| **`enforce_admins: true`** | La regla la cumple **todo el mundo**, incluido el owner de la organización. No hay bypass de admin: si el check no está en verde, `git push` a `main` falla con `GH006` aunque tengas permisos de administrador. |
+| **`Automerge`** (`.github/workflows/automerge.yml`) | Cuando el check del PR termina en verde, el workflow mergea el PR por **rebase** con el `GITHUB_TOKEN` del repo, sin aprobaciones (no hay revisiones obligatorias). Luego relanza el check sobre `main`. |
+| Etiqueta **`no-automerge`** | Deja el PR abierto aunque el CI esté verde. Para publicarlo: quitar la etiqueta y lanzar `gh workflow run check.yml --ref <rama>`. |
+
+Flujo normal:
+
+```bash
+git switch -c <tipo>/<asunto>      # rama desde main
+# ... commits ...
+git push -u origin <tipo>/<asunto>
+gh pr create --base main          # Check corre solo; Automerge mergea al quedar verde
+```
+
+Antes de subir, corre `npm run check` en local: es el mismo comando que exige el CI (svelte-check + guardia de contacto) y el pre-commit ya pasa la guardia de contacto, así no te enteras del fallo recién en el PR.
+
+> Detalle completo —las siete reglas de la protección, qué hace cada workflow, cómo mergea y por qué no hay rulesets ni auto-merge nativo— en **[`docs/GOBERNANZA_REPO.md`](docs/GOBERNANZA_REPO.md)**.
+
+---
+
 ## 📄 Licencia y Créditos
 
 Desarrollado por **CORJAR Computers** para **Dinamo Rent a Car** (Cartagena de Indias, Colombia).  
