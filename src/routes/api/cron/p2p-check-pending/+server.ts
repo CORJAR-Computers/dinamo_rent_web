@@ -4,6 +4,17 @@ import { isTokenExpired, queryPaymentSession } from '#lib/server/placetopay.js';
 import { bumpSyncRevision } from '#lib/server/syncEvents.js';
 import { isCronAuthorized } from '#lib/server/cronAuth.js';
 
+/** Pagos PENDIENTE que se consultan contra la pasarela en cada corrida. */
+const PENDING_BATCH_SIZE = 200;
+/**
+ * Tiempo maximo que una corrida dedica a las consultas de la pasarela. Cada
+ * pago cuesta un `QuerySession` (HTTP) mas su transaccion; con el limite de
+ * ejecucion de la funcion, un backlog grande no cabria. Se corta aqui y lo
+ * que quede se retoma en el barrido siguiente, en vez de terminar en un 504
+ * que no habria conciliado nada.
+ */
+const PENDING_TIME_BUDGET_MS = 45_000;
+
 /**
  * Tarea Programada / Sonda de Contingencia (Cronjob)
  * Guía de Certificación Evertec WC (Sección 3.4):
@@ -100,20 +111,32 @@ export const GET: RequestHandler = async ({ request, url }) => {
       }
     }
 
-    // Buscar pagos con estado PENDIENTE que tengan un p2pRequestId registrado
+    // Buscar pagos con estado PENDIENTE que tengan un p2pRequestId registrado.
+    // El barrido es diario: el lote es amplio para poder drenar un backlog
+    // real en una sola corrida.
+    //
+    // Orden determinista, más viejo primero y `id` como desempate. Sin
+    // `orderBy` el motor devuelve las filas en el orden que le convenga, así
+    // que al cortar por presupuesto el diferido cambiaría de una corrida a
+    // otra y podría dejar fuera a los mismos pagos de forma arbitraria.
     const pendingPayments = await db.payment.findMany({
       where: {
         status: 'PENDIENTE',
         p2pRequestId: { not: null },
       },
       include: { reservation: true },
-      take: 20,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: PENDING_BATCH_SIZE,
     });
 
     const results = [];
+    // Se corta aqui si la pasarela responde lento y lo que falte se retoma en
+    // el barrido siguiente.
+    const limiteBarrido = Date.now() + PENDING_TIME_BUDGET_MS;
 
     for (const payment of pendingPayments) {
       if (!payment.p2pRequestId) continue;
+      if (Date.now() > limiteBarrido) break;
 
       try {
         const query = await queryPaymentSession(payment.p2pRequestId);
@@ -187,7 +210,10 @@ export const GET: RequestHandler = async ({ request, url }) => {
     return Response.json({
       ok: true,
       timestamp: new Date().toISOString(),
-      processedCount: pendingPayments.length,
+      // Una entrada por pago consultado, asi que es tambien el procesado.
+      processedCount: results.length,
+      // Lo que no cupo en el presupuesto de esta corrida (normalmente 0).
+      deferredCount: pendingPayments.length - results.length,
       expiredTokenCount: expiredTokens.length,
       expiredTokens,
       ...(expirationErrors.length > 0 ? { expirationErrors } : {}),
