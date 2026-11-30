@@ -2,6 +2,7 @@ import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
 import { isUserAdmin } from '#lib/server/adminAuth.js';
 import { checkRateLimit } from '#lib/server/rateLimit.js';
+import { bumpSyncRevision } from '#lib/server/syncEvents.js';
 import {
   PUBLIC_RESERVATION_SELECT,
   PUBLIC_LOOKUP_RATE_LIMIT,
@@ -80,19 +81,25 @@ export const DELETE: RequestHandler = async ({ params, cookies }) => {
       return Response.json({ ok: false, error: 'Identificador de reserva requerido' }, { status: 400 });
     }
 
-    const reservation = await db.reservation.update({
-      where: { id },
-      data: { status: 'CANCELADA' },
-    });
-
-    await db.syncLog.create({
-      data: {
-        entity: 'RESERVATION',
-        entityId: reservation.id,
-        action: 'UPDATE',
-        status: 'PENDING',
-        message: `Reserva ${reservation.code} cancelada por administrador`,
-      },
+    // La cancelación se escribe junto con su revisión de sincronización: sin
+    // revisión nueva el feed no la entrega y el mostrador se queda con la
+    // reserva viva (y el operador cobrando o entregando por algo cancelado).
+    const reservation = await db.$transaction(async (txn) => {
+      const cancelada = await txn.reservation.update({
+        where: { id },
+        data: { status: 'CANCELADA' },
+      });
+      await bumpSyncRevision(txn, cancelada.id);
+      await txn.syncLog.create({
+        data: {
+          entity: 'RESERVATION',
+          entityId: cancelada.id,
+          action: 'UPDATE',
+          status: 'PENDING',
+          message: `Reserva ${cancelada.code} cancelada por administrador`,
+        },
+      });
+      return cancelada;
     });
 
     return Response.json({ ok: true, message: 'Reserva cancelada exitosamente' });

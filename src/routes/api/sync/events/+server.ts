@@ -1,7 +1,7 @@
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
 import { verifySyncToken, isUserAdmin } from '#lib/server/adminAuth.js';
-import { OPERATIONAL_STATUSES } from '#lib/server/syncEvents.js';
+import { SYNC_EVENT_STATUSES } from '#lib/server/syncEvents.js';
 import { registrarFalloFeed } from '#lib/server/feedHealth.js';
 
 /**
@@ -65,7 +65,9 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
 		const rows = await db.reservation.findMany({
 			where: {
 				syncRevision: { gt: since },
-				status: { in: [...OPERATIONAL_STATUSES] },
+				// Operativas y canceladas: la cancelación también es un evento, porque
+				// el mostrador tiene la reserva local viva y hay que anularla allá.
+				status: { in: [...SYNC_EVENT_STATUSES] },
 			},
 			select: {
 				id: true,
