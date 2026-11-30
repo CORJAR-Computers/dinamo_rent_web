@@ -1,7 +1,7 @@
 # Documento de Traspaso Técnico y Estado del Proyecto (Handoff)
 ## Dinamo Rent a Car S.A.S. — Integración Pasarela Evertec PlacetoPay & Aplicación Web/Escritorio
 
-- **Fecha de corte:** Noviembre 26, 2026
+- **Fecha de corte:** Noviembre 29, 2026
 - **Comercio:** DINAMO RENTA CAR S.A.S. (NIT: 900694866-3)
 - **Dominio productivo Web:** `https://www.dinamorentacar.co/` (dominio propio, adjunto y verificado en el proyecto del team `Dinamo-Corjar`; sirve desde Vercel desde el 28-nov-2026 — ver §6.2)
 - **Dominio de correo:** `dinamorentacar.com` (MX, SPF, DKIM y DMARC en Hostinger; el correo **no** se migró al dominio nuevo)
@@ -12,6 +12,12 @@
 - **Contrapartes Técnicas Evertec:**
   - Laura Calle Ávila (`Laura.Calle@evertecinc.com`)
   - Julián Esteban Guerrero Guzmán (`Julian.GuerreroGuzman@evertecinc.com`)
+
+> **Estado actual en resumen (29-nov-2026):**
+> - **Certificación Evertec:** código listo y validado; pendiente únicamente el corte externo (`P2P_ENV=prod` + credenciales productivas en Vercel, URL de notificación en cuenta prod de Evertec, rotación de `ADMIN_PASSWORD` y facturación Neon — ver [`PLAN_CORTE_PRODUCCION.md`](PLAN_CORTE_PRODUCCION.md)).
+> - **Sincronización Fase A (Web):** desplegada en producción (PR #36 en `main`, `https://www.dinamorentacar.co/api/sync/events` → HTTP 200), migraciones Neon aplicadas y verificadas.
+> - **Plan Pro Vercel (`dinamo-corjar/dinamo-rent-a-car`):** activo; la sonda `p2p-check-pending` corre cada **10 minutos** (`*/10 * * * *`) y `sync-feed-health` a diario (`0 7 * * *`).
+> - **Sincronización Fase B (Escritorio):** implementada en `D:\dinamo_rent_tr` (PR #48 `feat/fase-b-sync-web`), con URL y token movidos a `[web_sync]` en `config.ini`. Tras el release del ERP y su configuración en mostrador, rotar `DESKTOP_SYNC_TOKEN` en Vercel.
 
 ---
 
@@ -49,18 +55,21 @@ Se superaron y blindaron las 4 observaciones principales formuladas por el anali
      - **Firma SHA-1 y SHA-256:** se acepta `SHA1(requestId + status.status + status.date + P2P_TRAN_KEY)` en hex sin prefijo (40 caracteres) y el formato nuevo `sha256:<64 hex>`, que usa SHA-256 sobre la misma cadena. El prefijo elige el algoritmo, se exige que la firma sea hexadecimal y la comparación es con `timingSafeEqual`. Firma ausente, mal formada o calculada con otro secreto → 401 sin tocar la base de datos. Evertec puede activar SHA-256 en la cuenta sin ventana de 401.
      - **Estado:** nunca se toma del cuerpo de la notificación; solo se aplica lo que confirma `QuerySession`. Si la pasarela no puede confirmarlo, se responde 502 para que Evertec reintente.
      - **Idempotencia:** si el pago ya está `APROBADO`, la notificación repetida responde 200 con `duplicate: true` sin reescribir pago ni reserva. Si la reserva está `CANCELADA`, un `APPROVED` tardío no la revive: se registra un `SyncLog` de auditoría (`ignored: RESERVA_CANCELADA`) y se responde 200 para detener los reintentos.
-  2. **Sonda de contingencia:** `GET /api/cron/p2p-check-pending`, configurada en `vercel.json` con periodicidad diaria:
+  2. **Sonda de contingencia:** `GET /api/cron/p2p-check-pending`, configurada en `vercel.json` cada **10 minutos** (`*/10 * * * *`, habilitado al pasar al plan Pro de Vercel en `dinamo-corjar`; `sync-feed-health` corre a diario a las `0 7 * * *`):
      ```json
      {
        "crons": [
          {
            "path": "/api/cron/p2p-check-pending",
-           "schedule": "0 8 * * *"
+           "schedule": "*/10 * * * *"
+         },
+         {
+           "path": "/api/cron/sync-feed-health",
+           "schedule": "0 7 * * *"
          }
        ]
      }
      ```
-     *(Se ejecuta a las 08:00 UTC / 03:00 AM hora de Colombia, en horario de bajo tráfico, cumpliendo con la cuota de Vercel Hobby y con la directriz de producción de Evertec).*
      - **Sonda manual para sesión de prueba:** Durante la llamada de certificación con Evertec, se puede disparar en vivo vía:
      `curl -H "Authorization: Bearer $CRON_SECRET" https://www.dinamorentacar.co/api/cron/p2p-check-pending`
 
@@ -71,7 +80,7 @@ Se superaron y blindaron las 4 observaciones principales formuladas por el anali
 - **Panel con el token cancelado (26-nov-2026):** en `/admin/reservas`, una reserva cuyo token quedó `CANCELADO` ya no ofrece el botón de cobro: la fila muestra solo «Actualizar medio de pago» (re-tokenización) y el modal del último cargo rechazado cierra con «Cerrar», sin CTA de reintento. El ajuste está integrado en `main` (`3e52a65`, PR #15 `fix/cobro-token-cancelado`): el CTA exige un token `ACTIVO` y, tras un rechazo, la reserva se relee de la base antes de decidir qué ofrecer, de modo que el panel nunca propone un cobro que la pasarela va a rechazar.
 
 ### 2.3 Seguridad y Prevención de Fraude (Anti-Card Testing y Anti-Spam)
-- **Ubicación:** `src/lib/server/rateLimit.ts`.
+- **Ubicación:** `src/lib/server/rateLimit.ts` (contador compartido en PostgreSQL `rate_limit_counters` con `INSERT ... ON CONFLICT ... RETURNING` atómico, hash de IP en lugar de IP cruda y respaldo en memoria por instancia).
 - **Límites por IP:**
   - Creación de reservas (`/api/reservations`): máximo 15 peticiones por cada 10 minutos por IP.
   - Creación de sesión de pago (`/api/payments/create-session`): máximo 8 intentos por cada 10 minutos por IP (mitiga ataques automatizados de prueba de tarjetas o *card testing*).
@@ -232,6 +241,36 @@ El esquema en `prisma/schema.prisma` (PostgreSQL en Neon) incluye:
 3. **URL de notificación en la cuenta de producción de Evertec.** Debe quedar registrada `https://www.dinamorentacar.co/api/webhooks/placetopay` (hoy solo consta la de sandbox). Sin ella no llegan notificaciones asíncronas en producción.
 4. **`P2P_ENV=test` todavía.** El paso a `prod` con las credenciales productivas es el corte descrito en [`PLAN_CORTE_PRODUCCION.md`](PLAN_CORTE_PRODUCCION.md) y se hace en un solo redeploy con las tres variables juntas.
 5. **Pendientes administrativos previos:** rotar `ADMIN_PASSWORD` (clave temporal de certificación) y pasar el proyecto de Neon a la facturación de Dinamo.
+
+### 6.3 Sincronización Web ↔ ERP — Fase A (28-nov-2026)
+
+> **Estado: implementada en el repositorio, pendiente de migrar y desplegar.** Llegó **después** de la
+> corrida de certificación del 26-nov: no forma parte de lo que Evertec certificó ese día.
+
+La web publica un feed incremental (`GET /api/sync/events`) con las reservas operativas y su pago
+completo, incluido el token de garantía. El mostrador está detrás de NAT, así que es el ERP quien
+pregunta con un cursor local (`nextSince`) en vez de recibir notificaciones. El contrato del
+endpoint (credencial, `since`/`limit`, campos de `payment`, códigos de respuesta) está en
+[`RUNBOOK_FASE_A_SYNC_ERP.md`](RUNBOOK_FASE_A_SYNC_ERP.md).
+
+**Orden obligatorio antes de cualquier redeploy:** aplicar **las dos** migraciones
+(`20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`) con
+`npx prisma migrate deploy` y verificarlas (§1 y §1.1 del
+runbook). El build de Vercel **no** aplica migraciones: si se despliega primero, el webhook de
+Evertec, la sonda, el cobro y el propio feed responden **500** al escribir `syncRevision` (fallo
+cerrado: la transacción se revierte y no queda estado a medias, pero la notificación se pierde
+hasta el reintento de Evertec). El rollback no es necesario: la migración es aditiva y el código
+anterior ignora la columna.
+
+El consumo vive en el otro repositorio (Fase B, `D:\dinamo_rent_tr`): poller de 30 s, cursor en
+Firebird (`WEB_SYNC_CURSOR`) y token por reserva en `WEB_RESERVA_PAGO`.
+
+> **Estado al 29-nov-2026:** la Fase A quedó **desplegada en producción** (PR #36 fusionado en
+> `main`, `https://www.dinamorentacar.co/api/sync/events?since=0&limit=1` → HTTP `200`). Las
+> dos migraciones (`20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`)
+> fueron aplicadas en Neon y verificadas con las 4 comprobaciones SQL del runbook (`sin_revision = 0`,
+> secuencia en `11`, índice presente). Detalle técnico completo en
+> [`HANDOFF_FASE_A_SYNC_ERP.md`](HANDOFF_FASE_A_SYNC_ERP.md).
 
 ---
 
