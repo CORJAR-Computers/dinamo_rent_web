@@ -4,16 +4,30 @@ import { isTokenExpired, queryPaymentSession } from '#lib/server/placetopay.js';
 import { bumpSyncRevision } from '#lib/server/syncEvents.js';
 import { isCronAuthorized } from '#lib/server/cronAuth.js';
 
-/** Pagos PENDIENTE que se consultan contra la pasarela en cada corrida. */
-const PENDING_BATCH_SIZE = 200;
 /**
- * Tiempo maximo que una corrida dedica a las consultas de la pasarela. Cada
- * pago cuesta un `QuerySession` (HTTP) mas su transaccion; con el limite de
- * ejecucion de la funcion, un backlog grande no cabria. Se corta aqui y lo
- * que quede se retoma en el barrido siguiente, en vez de terminar en un 504
- * que no habria conciliado nada.
+ * Filas que cada barrido lee como maximo: tokens vencidos y pagos PENDIENTE.
+ * Leer filas es barato; el tope que manda de verdad es SCAN_TIME_BUDGET_MS.
+ * El lote es ancho para que una unica pasada diaria cubra un backlog real.
  */
-const PENDING_TIME_BUDGET_MS = 45_000;
+const SCAN_BATCH_SIZE = 500;
+/**
+ * Tiempo maximo que una corrida dedica al barrido completo, tokens incluidos.
+ * Cada pago PENDIENTE cuesta un `QuerySession` (HTTP) mas su transaccion; con
+ * el limite de ejecucion de la funcion, un backlog grande no cabria. Se corta
+ * aqui y lo que quede se retoma en el barrido siguiente, en vez de terminar en
+ * un 504 que no habria conciliado nada. Los tokens vencidos apenas consumen
+ * reloj (un `continue` cuando el token sigue vigente), asi que en la practica
+ * el presupuesto queda entero para la pasarela.
+ */
+const SCAN_TIME_BUDGET_MS = 45_000;
+/**
+ * Tope de una sola `QuerySession`. El reloj del barrido solo mira entre pagos:
+ * sin esto, una pasarela que acepta la conexion y no responde dejaria la
+ * corrida esperando hasta que la mate la plataforma, sin conciliar nada. Una
+ * llamada colgada cuesta como mucho este tope y el barrido sigue con la
+ * siguiente.
+ */
+const PENDING_QUERY_TIMEOUT_MS = 10_000;
 
 /**
  * Tarea Programada / Sonda de Contingencia (Cronjob)
@@ -56,13 +70,17 @@ export const GET: RequestHandler = async ({ request, url }) => {
       orderBy: { tokenValidUntil: 'asc' },
       // Los ya marcados quedan fuera de la consulta, así que una corrida
       // siguiente retoma los que excedan este lote.
-      take: 200,
+      take: SCAN_BATCH_SIZE,
     });
 
     const expiredTokens: Array<{ code: string; tokenValidUntil: string }> = [];
     const expirationErrors: Array<{ code: string; error: string }> = [];
+    // Un solo reloj para los dos barridos: lo que gasten los tokens no se le
+    // suma a la pasarela.
+    const limiteBarrido = Date.now() + SCAN_TIME_BUDGET_MS;
 
     for (const payment of tokenCandidates) {
+      if (Date.now() > limiteBarrido) break;
       if (!isTokenExpired(payment.tokenValidUntil)) continue;
 
       try {
@@ -118,7 +136,8 @@ export const GET: RequestHandler = async ({ request, url }) => {
     // Orden determinista, más viejo primero y `id` como desempate. Sin
     // `orderBy` el motor devuelve las filas en el orden que le convenga, así
     // que al cortar por presupuesto el diferido cambiaría de una corrida a
-    // otra y podría dejar fuera a los mismos pagos de forma arbitraria.
+    // otra y podría dejar fuera a los mismos pagos de forma arbitraria. Se
+    // corta por reloj (arriba) y lo que falte se retoma en el barrido siguiente.
     const pendingPayments = await db.payment.findMany({
       where: {
         status: 'PENDIENTE',
@@ -126,20 +145,17 @@ export const GET: RequestHandler = async ({ request, url }) => {
       },
       include: { reservation: true },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      take: PENDING_BATCH_SIZE,
+      take: SCAN_BATCH_SIZE,
     });
 
     const results = [];
-    // Se corta aqui si la pasarela responde lento y lo que falte se retoma en
-    // el barrido siguiente.
-    const limiteBarrido = Date.now() + PENDING_TIME_BUDGET_MS;
 
     for (const payment of pendingPayments) {
       if (!payment.p2pRequestId) continue;
       if (Date.now() > limiteBarrido) break;
 
       try {
-        const query = await queryPaymentSession(payment.p2pRequestId);
+        const query = await queryPaymentSession(payment.p2pRequestId, PENDING_QUERY_TIMEOUT_MS);
 
         if (query.status !== 'PENDING') {
           const newStatus = query.status === 'APPROVED' ? 'APROBADO' : 'RECHAZADO';
@@ -190,6 +206,15 @@ export const GET: RequestHandler = async ({ request, url }) => {
             requestId: payment.p2pRequestId,
             previousStatus: 'PENDIENTE',
             newStatus,
+          });
+        } else if (!query.ok) {
+          // La consulta no llegó a veredicto (timeout, red, configuración): se
+          // reporta como error, no como «sigue pendiente», para que el log de
+          // la corrida no esconda una pasarela caída.
+          results.push({
+            code: payment.reservation.code,
+            requestId: payment.p2pRequestId,
+            error: query.message,
           });
         } else {
           results.push({

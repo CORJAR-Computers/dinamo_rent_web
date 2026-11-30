@@ -525,7 +525,8 @@ export async function createSubscriptionSession(
  * (suscripción) de la tarjeta para la garantía.
  */
 export async function queryPaymentSession(
-  requestId: string
+  requestId: string,
+  timeoutMs?: number
 ): Promise<P2PStatusResult> {
   // Un requestId inventado por el simulador no existe en Evertec: fuera de desarrollo es un error.
   if (requestId.startsWith('P2P-')) {
@@ -565,6 +566,10 @@ export async function queryPaymentSession(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ auth }),
+      // Sin `timeoutMs` la llamada va como siempre: el cobro y el webhook no
+      // cambian. El barrido diario lo pasa para que una pasarela que no
+      // responde no se coma la corrida entera.
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     });
 
     const data = await res.json();
