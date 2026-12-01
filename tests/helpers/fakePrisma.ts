@@ -201,6 +201,19 @@ export function crearPrismaFalso() {
       count: async (a) =>
         store.customers.filter((c) => evaluar(c, a.where as Where) === true)
           .length,
+      // Lo usa la adopción del heredado (`adoptarHeredadoSinHash`) antes del
+      // upsert, con el cliente sin extensión.
+      updateMany: async (a) => {
+        const filas = store.customers.filter(
+          (c) => evaluar(c, a.where as Where) === true,
+        );
+        for (const fila of filas) {
+          exigirDocumentoUnico(store.customers, fila, a.data as Fila);
+          Object.assign(fila, a.data as Fila);
+        }
+        escrituras.customer += filas.length;
+        return { count: filas.length };
+      },
       update: async (a) => {
         escrituras.customer += 1;
         return actualizar(store.customers, a);
@@ -269,7 +282,11 @@ export function crearPrismaFalso() {
   }
 
   const crudo = {
-    customer: operaciones.customer,
+    // `Modelo` es un índice y no declara propiedades con nombre; se anota la
+    // adopción del heredado para que su tipo llegue a los tests.
+    customer: operaciones.customer as Modelo & {
+      updateMany: (a: Fila) => Promise<{ count: number }>;
+    },
     reservation: operaciones.reservation,
   };
 

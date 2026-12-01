@@ -180,6 +180,43 @@ export function hashEmail(email: string): string {
 }
 
 /**
+ * Adopta un cliente heredado (creado antes del cifrado), que guarda el documento
+ * en claro y `docNumberHash` en NULL: le rellena el índice ciego para que el
+ * `upsert` por hash lo encuentre en su sitio en vez de crear un duplicado.
+ *
+ * Recibe el cliente **sin** extensión porque es la única vista que todavía puede
+ * comparar el documento en claro; solo escribe un índice ciego, que no se cifra.
+ *
+ * Devuelve cuántas filas adoptó (0 si no había heredado para ese documento). Si
+ * ya existe otra fila con ese hash —el duplicado que dejó la ventana entre el
+ * despliegue y el barrido— se deja la heredada como está y se devuelve 0: el
+ * `upsert` seguirá actualizando la canónica y el backfill reportará el conflicto,
+ * pero una reserva no falla por un dato heredado.
+ */
+export async function adoptarHeredadoSinHash(
+  clienteSinPii: {
+    customer: {
+      updateMany: (args: {
+        where: { docNumberHash: null; docNumber: string };
+        data: { docNumberHash: string };
+      }) => Promise<unknown>;
+    };
+  },
+  documento: string,
+): Promise<number> {
+  try {
+    const resultado = (await clienteSinPii.customer.updateMany({
+      where: { docNumberHash: null, docNumber: documento },
+      data: { docNumberHash: hashDocumento(documento) },
+    })) as { count?: number };
+    return resultado.count ?? 0;
+  } catch (error) {
+    if ((error as { code?: string }).code === "P2002") return 0;
+    throw error;
+  }
+}
+
+/**
  * HMAC con separación de dominio: el mismo valor en dos campos distintos da
  * índices distintos, así que un hash de documento nunca coincide con uno de
  * correo ni sirve para correlacionar campos.

@@ -75,13 +75,16 @@ vi.mock('#lib/server/db.js', () => {
 			findUnique: async () => null
 		},
 		customer: { upsert: async () => customer },
+		// La ruta adopta al cliente heredado (sin índice ciego) antes del upsert.
 		$transaction: async (arg: unknown) => {
 			state.transactionCalls += 1;
 			return (arg as (client: unknown) => Promise<unknown>)(txn);
 		}
 	};
 
-	return { db };
+	const dbSinPii = { customer: { updateMany: async () => ({ count: 0 }) } };
+
+	return { db, dbSinPii };
 });
 
 const { POST: createReservation } = (await import(

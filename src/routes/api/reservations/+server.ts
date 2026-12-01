@@ -1,5 +1,5 @@
 import type { RequestHandler } from './$types';
-import { db } from '#lib/server/db.js';
+import { db, dbSinPii } from '#lib/server/db.js';
 import {
   genReservationCode,
   genBlockCode,
@@ -17,7 +17,7 @@ import { PICKUP_LOCATIONS, normalizePickupLocation } from '#lib/data/fleet.js';
 import { validateDocumentNumber, normalizeDocType } from '#lib/utils/documentValidation.js';
 import { checkRateLimit } from '#lib/server/rateLimit.js';
 import { validarImagenDataUrl } from '#lib/server/imageData.js';
-import { hashDocumento } from '#lib/server/pii.js';
+import { adoptarHeredadoSinHash, hashDocumento } from '#lib/server/pii.js';
 import {
   PUBLIC_RESERVATION_SELECT,
   PUBLIC_LOOKUP_RATE_LIMIT,
@@ -288,6 +288,12 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 
     // El documento se guarda cifrado (IV aleatorio), así que la identidad del
     // cliente se resuelve por su índice ciego, que es la clave única real.
+    //
+    // Un cliente heredado (creado antes del cifrado) no tiene índice ciego: su
+    // `docNumberHash` está en NULL y el documento en claro. El upsert por hash no
+    // lo vería y crearía un duplicado, así que se le rellena el hash antes.
+    const heredadosAdoptados = await adoptarHeredadoSinHash(dbSinPii, cleanDoc);
+
     const customer = await db.customer.upsert({
       where: { docNumberHash: hashDocumento(cleanDoc) },
       create: {
@@ -302,6 +308,10 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
         licenseExp: customerLicenseExp?.trim() || null,
       },
       update: {
+        // Al adoptar un heredado su documento sigue en claro: se reenvía para que
+        // la extensión lo cifre en la misma escritura. En un cliente ya cifrado
+        // no se toca el documento (sería reescribir el ciphertext en cada reserva).
+        ...(heredadosAdoptados > 0 ? { docNumber: cleanDoc } : {}),
         docType: cleanDocType,
         names: customerName.trim(),
         lastnames: (customerLastname || '').trim(),
