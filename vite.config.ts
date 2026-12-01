@@ -33,7 +33,17 @@ export default defineConfig({
 						'https://cdnjs.cloudflare.com'
 					],
 					'script-src': ['self'],
-					'img-src': ['self', 'data:', 'https:', 'blob:'],
+					// Solo los hosts que la app usa de verdad: las imágenes locales
+					// (incluidas las data URL de documentos), los marcadores de flota
+					// en Unsplash y el sello de Placetopay. Un `https:` genérico dejaba
+					// cargar cualquier imagen de cualquier sitio (balizas, píxeles).
+					'img-src': [
+						'self',
+						'data:',
+						'blob:',
+						'https://images.unsplash.com',
+						'https://static.placetopay.com'
+					],
 					'connect-src': [
 						'self',
 						'https://checkout.placetopay.com',
@@ -45,7 +55,13 @@ export default defineConfig({
 						'self',
 						'https://checkout.placetopay.com',
 						'https://checkout-test.placetopay.com'
-					]
+					],
+					// `report-uri` cubre a los navegadores que no implementan
+					// `report-to`; ambos apuntan al endpoint que deja el aviso en los
+					// logs (el grupo se declara con `Reporting-Endpoints` en
+					// hooks.server.ts). Sin esto, un bloqueo en producción es invisible.
+					'report-uri': ['/api/csp-report'],
+					'report-to': ['csp-endpoint']
 				}
 			}
 		})
