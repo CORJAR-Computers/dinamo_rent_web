@@ -370,6 +370,8 @@ describe('cron diario — resolución de pagos PENDIENTE', () => {
 		const [linea] = avisos.mock.calls[0] as [string];
 		expect(linea).toContain('20 de 25');
 		expect(linea).toContain('PENDIENTE');
+		// Con 25 de un lote de 500 no hay nada que avisar fuera del lote.
+		expect(linea).not.toContain('lote vino lleno');
 		// Lo diferido no se consulta ni se escribe: simplemente espera.
 		expect(body.results).toHaveLength(5);
 		expect(state.paymentUpdates).toHaveLength(0);
@@ -385,6 +387,34 @@ describe('cron diario — resolución de pagos PENDIENTE', () => {
 		expect(res.status).toBe(200);
 		expect(body.deferredCount).toBe(0);
 		expect(avisos).not.toHaveBeenCalled();
+	});
+
+	it('avisa de que el lote vino lleno cuando puede haber pagos sin mirar', async () => {
+		const avisos = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		// 500 es el lote máximo de la consulta: `deferredCount` solo alcanza a
+		// contar lo que sobró DENTRO del lote, así que la cola real puede ser
+		// mayor y el aviso no debe presentar el número como el total.
+		state.pending = Array.from({ length: 500 }, (_, i) =>
+			pendingPayment({
+				id: `pay_${i}`,
+				p2pRequestId: String(5000 + i),
+				reservation: { code: `DIN-2026-${1000 + i}` }
+			})
+		);
+		state.queryCostMs = 10_000;
+		vi.spyOn(Date, 'now').mockImplementation(() => state.clock);
+
+		const res = await run();
+		const body = (await res.json()) as Obj;
+
+		expect(res.status).toBe(200);
+		expect(state.queryCalls).toHaveLength(5);
+		expect(body.deferredCount).toBe(495);
+		expect(avisos).toHaveBeenCalledTimes(1);
+		const [linea] = avisos.mock.calls[0] as [string];
+		expect(linea).toContain('495 de 500');
+		expect(linea).toContain('El lote vino lleno (500)');
+		expect(linea).toContain('sin mirar');
 	});
 });
 
