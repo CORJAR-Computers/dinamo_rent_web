@@ -40,7 +40,7 @@ El proyecto ya vive en la cuenta de Dinamo (**team `Dinamo-Corjar`, plan pro**) 
 - [ ] **URL de notificación registrada en la cuenta de producción de Evertec**: `https://www.dinamorentacar.co/api/webhooks/placetopay`.
 - [ ] `P2P_ENV=prod` + credenciales productivas: es el propio corte (§4).
 - [x] **Migración de la Fase A aplicada** — ✅ **Verificado el 30-nov-2026:** `npx prisma migrate status` contra la base de producción responde *«Database schema is up to date!»*, con 9 migraciones encontradas (incluidas `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). Deja de ser un paso del día del corte. Enunciado original: «`npx prisma migrate deploy` (migraciones `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). El build de Vercel no migra; sin ella, webhook, sonda, cobro y feed responden 500 al escribir `syncRevision`». Verificación SQL y rollback en [`RUNBOOK_FASE_A_SYNC_ERP.md`](RUNBOOK_FASE_A_SYNC_ERP.md).
-- [ ] **`PII_KEY` creada y migración PII aplicada**: el siguiente `push` a `main` no debe salir sin las dos (§0.2). El backfill hasta `restantes` 0 va en la misma ventana del deploy.
+- [x] **`PII_KEY` creada y migración PII aplicada** — ✅ **Hecho el 1-dic-2026:** `PII_KEY` existe en Production y Preview con el mismo valor (tipo Secret), las 11 migraciones están aplicadas en producción y el código está en `main` (PR #49, merge `27e48fb`). **Queda el backfill** (`POST /api/admin/pii/cifrar`) hasta `restantes` 0, que exige una sesión de administrador (§0.2).
 
 ---
 
@@ -55,7 +55,7 @@ Comprobado contra el despliegue productivo, sin tocar datos. Sustituye a lo que 
 | `GET /api/webhooks/placetopay` / `POST` con cuerpo vacío | `405` / `400` `{"ok":false,"error":"requestId faltante"}` |
 | `GET /api/cron/sync-feed-health` sin bearer | `401` JSON (fail closed) |
 | `GET /api/cron/p2p-check-pending` sin bearer | `401` JSON (fail closed) |
-| Migraciones web | Al día (`Database schema is up to date!`, 9 migraciones) |
+| Migraciones web | Al día. El 30-nov eran 9 (`Database schema is up to date!`); el 1-dic se aplicaron las dos del corte de PII y hoy son **11** |
 | Despliegue automático desde `main` | Último `03b7f8b` en `success` el 30-nov 00:39 UTC |
 | Sonda programada | Dos crons: `p2p-check-pending` `0 8 * * *` (barrido único cada 24 h, 08:00 UTC) y `sync-feed-health` `0 7 * * *`. Esta fila es la lectura de `vercel.json`; el programador de Vercel seguía en `*/10 * * * *` porque el diario vivía solo en la rama. **Desplegado el 1-dic-2026** (PR #40, `5186dd2`, servido por `kxy5h93hf`; hoy alias y host son `hlq3oc44l`); la captura de una corrida diaria se toma tras el barrido del 2-dic 08:00 UTC |
 | Correo a Evertec | **Enviado el 29-nov-2026** con la URL `.co` y la notificación `.co`; pendiente la respuesta (§6.4 del handoff) |
@@ -68,13 +68,18 @@ Evidencia: [`evidencias/SONDA_PRODUCCION_2026-11-30.txt`](evidencias/SONDA_PRODU
 
 ## 0.2 Corte de la migración PII (cifrado en reposo)
 
-> **Estado: pendiente, no aplicada.** La migración `20261130120000_pii_cifrado` viaja en la rama
-> `fix/sync-revision-gaps`; la base de producción tiene 9 migraciones aplicadas y la rama lleva
-> dos pendientes: esta sería la 10.ª y `20261201120000_reservations_doc_photo_columns` la 11.ª
-> (`IF NOT EXISTS`, porque en producción esas columnas ya existen; allí no cambia nada).
-> `migrate deploy` aplica las dos en la misma pasada. No es parte del corte de PlacetoPay, pero
-> **es condición previa del siguiente `push` a `main`**: ese push despliega solo (§0.1) y el código
-> nuevo escribe `docNumberHash`/`emailHash`, columnas que no existen si la migración no corrió.
+> **Estado: migración aplicada y código desplegado (1-dic-2026).** `PII_KEY` existe en Production y
+> Preview con el mismo valor (tipo Secret, creada con `crypto.randomBytes(32)`, nunca impresa), las
+> **11 migraciones** están aplicadas en producción (`migrate deploy` aplicó
+> `20261130120000_pii_cifrado` y `20261201120000_reservations_doc_photo_columns`) y el código viaja
+> en `main` desde el merge del **PR #49** (`27e48fb`), servido por el despliegue de Production
+> posterior al merge. **Lo único que falta es el backfill** hasta `restantes` 0 —necesita una sesión
+> de administrador— y, días después, retirar la adopción del heredado.
+>
+> Enunciado original, conservado como registro: «La migración viaja en la rama
+> `fix/sync-revision-gaps`; la base de producción tiene 9 migraciones aplicadas y la rama lleva dos
+> pendientes… ese push despliega solo y el código nuevo escribe `docNumberHash`/`emailHash`, columnas
+> que no existen si la migración no corrió».
 
 **Qué cambia.** Los campos personales de `Customer` (`docNumber`, `names`, `lastnames`, `fullName`,
 `email`, `phone`, `phone2`, `address`, `license`, `licenseExp`) y el snapshot del conductor en
@@ -100,6 +105,17 @@ Las filas existentes quedan con el hash en `NULL` —Postgres admite varios `NUL
 3. **Deploy** (merge a `main`). Aquí el código empieza a cifrar al escribir y a buscar por índice
    ciego. Con la migración aplicada y la clave puesta, las filas viejas se siguen leyendo en claro:
    `descifrar()` devuelve tal cual lo que no lleva el prefijo `enc:v1:`.
+
+   > ⚠️ **Ventana del 1-dic-2026 (cerrada, con reservas caídas).** Los pasos 1 y 2 se ejecutaron hacia
+   > las 22:20 UTC y el deploy entró a las 23:02 UTC (merge `27e48fb`). En ese intervalo el despliegue
+   > vigente todavía hacía `upsert({ where: { docNumber } })`, que Prisma compila a
+   > `INSERT … ON CONFLICT ("docNumber")`; como la migración ya había retirado ese índice único,
+   > Postgres devolvía `42P10` y `POST /api/reservations` respondía **500**. El fallo era cerrado —no
+   > se guardó ninguna reserva a medias ni se duplicó ningún cliente—, pero el hueco existió: los
+   > registros de petición de Vercel consultados no muestran ningún `POST` a esa ruta en la ventana, así
+   > que no consta reserva perdida. **Lección para el próximo corte de este tipo:** el orden
+   > migración → deploy deja un tramo en el que el código viejo pierde el índice que necesita; hay que
+   > abrirlo con tráfico nulo o desplegar primero el código que tolera el índice ausente.
 4. **Backfill hasta `restantes` 0**: `POST /api/admin/pii/cifrar` con la cookie de sesión de
    administrador (`dinamo_admin_session`); primero `?dryRun=true` para ver el volumen y después
    `?lote=500`, repitiendo hasta que `clientes.restantes` y `reservas.restantes` sean 0. Es
