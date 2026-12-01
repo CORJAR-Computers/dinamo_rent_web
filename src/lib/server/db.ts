@@ -24,13 +24,12 @@ function createClient() {
 
 /**
  * Cliente sin la extensión de cifrado: escribe y lee tal cual está en la base.
- * Se usa en dos sitios, y solo en esos:
- *  - la migración de datos (`/api/admin/pii/cifrar`), que necesita ver el
- *    ciphertext para saber qué filas ya están convertidas;
- *  - la adopción del cliente heredado (`adoptarHeredadoSinHash`), la única vista
- *    que todavía puede comparar un `docNumber` en claro, en `POST
- *    /api/reservations` y `POST /api/sync/customers`. Solo escribe el índice
- *    ciego, que no se cifra.
+ * Solo debe usarse en la migración de datos (`/api/admin/pii/cifrar`), que
+ * necesita ver el ciphertext para saber qué filas ya están convertidas.
+ *
+ * Las rutas no lo necesitan para trabajar con filas heredadas: la adopción del
+ * cliente sin índice ciego va por `db.$executeRaw` (`pii.ts`), que tampoco pasa
+ * por la extensión.
  */
 const clienteBase = globalForPrisma.prismaSinPii ?? createClient();
 

@@ -13,8 +13,9 @@ import {
  * Antes del cifrado, `customers.docNumber` se guardaba en claro y no existía
  * `docNumberHash`. Un `upsert` por hash no encuentra esas filas (`NULL` no casa
  * con ninguna igualdad) y creaba un cliente duplicado en cada reserva. La
- * adopción rellena el índice ciego antes del `upsert`, con el cliente sin
- * extensión, para que la reserva actualice la fila existente.
+ * adopción rellena el índice ciego antes del `upsert`, con un `UPDATE` crudo
+ * (`$executeRaw`) que todavía puede comparar el documento en claro, para que la
+ * reserva actualice la fila existente.
  */
 
 type Obj = Record<string, unknown>;
@@ -36,7 +37,7 @@ function heredado(extra: Obj = {}): Obj {
   };
 }
 
-const { fake, crudo, store, limpiar } = crearPrismaFalso();
+const { fake, store, limpiar } = crearPrismaFalso();
 
 beforeEach(() => limpiar());
 
@@ -69,7 +70,7 @@ describe("PII — cliente heredado con docNumberHash en NULL", () => {
   it("rellena el hash y el upsert actualiza esa fila en vez de duplicarla", async () => {
     store.customers.push(heredado());
 
-    const adoptados = await adoptarHeredadoSinHash(crudo, DOCUMENTO);
+    const adoptados = await adoptarHeredadoSinHash(fake, DOCUMENTO);
     expect(adoptados).toBe(1);
     expect(store.customers[0].docNumberHash).toBe(hashDocumento(DOCUMENTO));
 
@@ -92,7 +93,7 @@ describe("PII — cliente heredado con docNumberHash en NULL", () => {
       }),
     );
 
-    const adoptados = await adoptarHeredadoSinHash(crudo, DOCUMENTO);
+    const adoptados = await adoptarHeredadoSinHash(fake, DOCUMENTO);
     expect(adoptados).toBe(0);
     expect(store.customers[0].docNumberHash).toBe(hashDocumento("999999"));
   });
@@ -109,7 +110,7 @@ describe("PII — cliente heredado con docNumberHash en NULL", () => {
       }),
     );
 
-    const adoptados = await adoptarHeredadoSinHash(crudo, DOCUMENTO);
+    const adoptados = await adoptarHeredadoSinHash(fake, DOCUMENTO);
     expect(adoptados).toBe(0);
 
     const cliente = await upsertDeLaRuta(DOCUMENTO, adoptados);

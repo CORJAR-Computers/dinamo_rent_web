@@ -184,8 +184,12 @@ export function hashEmail(email: string): string {
  * en claro y `docNumberHash` en NULL: le rellena el índice ciego para que el
  * `upsert` por hash lo encuentre en su sitio en vez de crear un duplicado.
  *
- * Recibe el cliente **sin** extensión porque es la única vista que todavía puede
- * comparar el documento en claro; solo escribe un índice ciego, que no se cifra.
+ * Va por SQL crudo (`$executeRaw`) a propósito. La extensión de esta misma
+ * función traduce `where.docNumber` a `docNumberHash`, así que un `updateMany`
+ * con el documento en claro no encontraría la fila heredada; y con el cliente
+ * sin extensión (`dbSinPii`) habría que mantener una segunda conexión solo para
+ * esto. El UPDATE escribe un índice ciego, que no se cifra, y el `where` compara
+ * sobre `docNumber` en claro sin pasar por la extensión.
  *
  * Devuelve cuántas filas adoptó (0 si no había heredado para ese documento). Si
  * ya existe otra fila con ese hash —el duplicado que dejó la ventana entre el
@@ -194,24 +198,26 @@ export function hashEmail(email: string): string {
  * pero una reserva no falla por un dato heredado.
  */
 export async function adoptarHeredadoSinHash(
-  clienteSinPii: {
-    customer: {
-      updateMany: (args: {
-        where: { docNumberHash: null; docNumber: string };
-        data: { docNumberHash: string };
-      }) => Promise<unknown>;
-    };
+  cliente: {
+    $executeRaw: (
+      consulta: TemplateStringsArray,
+      ...valores: unknown[]
+    ) => Promise<number>;
   },
   documento: string,
 ): Promise<number> {
   try {
-    const resultado = (await clienteSinPii.customer.updateMany({
-      where: { docNumberHash: null, docNumber: documento },
-      data: { docNumberHash: hashDocumento(documento) },
-    })) as { count?: number };
-    return resultado.count ?? 0;
+    return await cliente.$executeRaw`
+      UPDATE "customers"
+         SET "docNumberHash" = ${hashDocumento(documento)}
+       WHERE "docNumberHash" IS NULL
+         AND "docNumber" = ${documento}
+    `;
   } catch (error) {
-    if ((error as { code?: string }).code === "P2002") return 0;
+    // Choque con `customers_docNumberHash_key`: en Prisma llega como P2002 y, al
+    // ir por SQL crudo, como P2010 con el código de Postgres (`23505`).
+    const fallo = error as { code?: string; meta?: { code?: string } };
+    if (fallo.code === "P2002" || fallo.meta?.code === "23505") return 0;
     throw error;
   }
 }

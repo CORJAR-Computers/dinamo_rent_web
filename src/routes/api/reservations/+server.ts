@@ -1,5 +1,5 @@
 import type { RequestHandler } from './$types';
-import { db, dbSinPii } from '#lib/server/db.js';
+import { db } from '#lib/server/db.js';
 import {
   genReservationCode,
   genBlockCode,
@@ -291,8 +291,9 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
     //
     // Un cliente heredado (creado antes del cifrado) no tiene índice ciego: su
     // `docNumberHash` está en NULL y el documento en claro. El upsert por hash no
-    // lo vería y crearía un duplicado, así que se le rellena el hash antes.
-    const heredadosAdoptados = await adoptarHeredadoSinHash(dbSinPii, cleanDoc);
+    // lo vería y crearía un duplicado, así que se le rellena el hash antes, con
+    // un UPDATE crudo que sí puede comparar el documento en claro.
+    const heredadosAdoptados = await adoptarHeredadoSinHash(db, cleanDoc);
 
     const customer = await db.customer.upsert({
       where: { docNumberHash: hashDocumento(cleanDoc) },

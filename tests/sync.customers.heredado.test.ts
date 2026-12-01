@@ -30,7 +30,7 @@ vi.mock("#lib/server/adminAuth.js", () => ({
 vi.mock("#lib/server/db.js", async () => {
   const { crearPrismaFalso } = await import("./helpers/fakePrisma.js");
   ref.falso = crearPrismaFalso();
-  return { db: ref.falso.fake, prisma: ref.falso.fake, dbSinPii: ref.falso.crudo };
+  return { db: ref.falso.fake, prisma: ref.falso.fake };
 });
 
 const { POST } = (await import("../src/routes/api/sync/customers/+server.js")) as unknown as {

@@ -88,12 +88,12 @@ vi.mock("#lib/server/db.js", () => {
       },
     },
     $transaction: async (fn: (txn: Obj) => Promise<unknown>) => fn(db),
+    // La ruta adopta al cliente heredado con este UPDATE crudo; aquí no hay
+    // heredados que adoptar.
+    $executeRaw: async () => 0,
   };
 
-  // La ruta adopta al cliente heredado (sin índice ciego) antes del upsert.
-  const dbSinPii: Obj = { customer: { updateMany: async () => ({ count: 0 }) } };
-
-  return { db, prisma: db, dbSinPii };
+  return { db, prisma: db };
 });
 
 const { POST } = (await import("../src/routes/api/reservations/+server.js")) as unknown as {

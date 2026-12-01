@@ -208,19 +208,6 @@ export function crearPrismaFalso() {
       count: async (a) =>
         store.customers.filter((c) => evaluar(c, a.where as Where) === true)
           .length,
-      // Lo usa la adopción del heredado (`adoptarHeredadoSinHash`) antes del
-      // upsert, con el cliente sin extensión.
-      updateMany: async (a) => {
-        const filas = store.customers.filter(
-          (c) => evaluar(c, a.where as Where) === true,
-        );
-        for (const fila of filas) {
-          exigirDocumentoUnico(store.customers, fila, a.data as Fila);
-          Object.assign(fila, a.data as Fila);
-        }
-        escrituras.customer += filas.length;
-        return { count: filas.length };
-      },
       update: async (a) => {
         escrituras.customer += 1;
         return actualizar(store.customers, a);
@@ -283,6 +270,33 @@ export function crearPrismaFalso() {
     },
   };
 
+  /**
+   * `$executeRaw` de mentira: la adopción del heredado (`adoptarHeredadoSinHash`)
+   * es la única consulta cruda de la app y es un `UPDATE "customers"` con dos
+   * parámetros, el hash y el documento en claro. Se emula ese caso concreto en
+   * vez de interpretar SQL, y se impone la clave única como haría Postgres.
+   */
+  async function ejecutarCrudo(
+    consulta: TemplateStringsArray,
+    ...valores: unknown[]
+  ): Promise<number> {
+    if (!consulta.join("?").includes('UPDATE "customers"')) {
+      throw new Error("[fake prisma] $executeRaw no soportado");
+    }
+    const [hash, documento] = valores as [string, string];
+    const filas = store.customers.filter(
+      (c) =>
+        (c.docNumberHash === null || c.docNumberHash === undefined) &&
+        c.docNumber === documento,
+    );
+    for (const fila of filas) {
+      exigirDocumentoUnico(store.customers, fila, { docNumberHash: hash });
+    }
+    for (const fila of filas) fila.docNumberHash = hash;
+    escrituras.customer += filas.length;
+    return filas.length;
+  }
+
   /** Envuelve cada operación con la extensión real de cifrado. */
   function extender(modelo: "Customer" | "Reservation", ops: Modelo): Modelo {
     return Object.fromEntries(
@@ -299,17 +313,14 @@ export function crearPrismaFalso() {
   }
 
   const crudo = {
-    // `Modelo` es un índice y no declara propiedades con nombre; se anota la
-    // adopción del heredado para que su tipo llegue a los tests.
-    customer: operaciones.customer as Modelo & {
-      updateMany: (a: Fila) => Promise<{ count: number }>;
-    },
+    customer: operaciones.customer,
     reservation: operaciones.reservation,
   };
 
   const fake = {
     customer: extender("Customer", operaciones.customer),
     reservation: extender("Reservation", operaciones.reservation),
+    $executeRaw: ejecutarCrudo,
   };
 
   /** Deja el almacén como recién creado (para el `beforeEach`). */

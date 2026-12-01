@@ -1,5 +1,5 @@
 import type { RequestHandler } from './$types';
-import { db, dbSinPii } from '#lib/server/db.js';
+import { db } from '#lib/server/db.js';
 import { verifySyncToken, isUserAdmin } from '#lib/server/adminAuth.js';
 import { adoptarHeredadoSinHash, hashDocumento } from '#lib/server/pii.js';
 
@@ -75,7 +75,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
       // encontraba y esta ruta creaba un duplicado en cada sincronización, con
       // el padrón del ERP partido en dos. Se le rellena el índice ciego antes,
       // igual que en `POST /api/reservations`.
-      const heredadosAdoptados = await adoptarHeredadoSinHash(dbSinPii, cleanDoc);
+      const heredadosAdoptados = await adoptarHeredadoSinHash(db, cleanDoc);
 
       const existing = await db.customer.findUnique({
         where: { docNumberHash: hashDocumento(cleanDoc) },
