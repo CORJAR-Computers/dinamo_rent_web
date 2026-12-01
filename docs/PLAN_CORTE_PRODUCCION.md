@@ -40,7 +40,7 @@ El proyecto ya vive en la cuenta de Dinamo (**team `Dinamo-Corjar`, plan pro**) 
 - [ ] **URL de notificación registrada en la cuenta de producción de Evertec**: `https://www.dinamorentacar.co/api/webhooks/placetopay`.
 - [ ] `P2P_ENV=prod` + credenciales productivas: es el propio corte (§4).
 - [x] **Migración de la Fase A aplicada** — ✅ **Verificado el 30-nov-2026:** `npx prisma migrate status` contra la base de producción responde *«Database schema is up to date!»*, con 9 migraciones encontradas (incluidas `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). Deja de ser un paso del día del corte. Enunciado original: «`npx prisma migrate deploy` (migraciones `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). El build de Vercel no migra; sin ella, webhook, sonda, cobro y feed responden 500 al escribir `syncRevision`». Verificación SQL y rollback en [`RUNBOOK_FASE_A_SYNC_ERP.md`](RUNBOOK_FASE_A_SYNC_ERP.md).
-- [x] **`PII_KEY` creada y migración PII aplicada** — ✅ **Hecho el 1-dic-2026:** `PII_KEY` existe en Production y Preview con el mismo valor (tipo Secret), las 11 migraciones están aplicadas en producción y el código está en `main` (PR #49, merge `27e48fb`). **Queda el backfill** (`POST /api/admin/pii/cifrar`) hasta `restantes` 0, que exige una sesión de administrador (§0.2).
+- [x] **`PII_KEY` creada y migración PII aplicada** — ✅ **Hecho el 1-dic-2026:** `PII_KEY` existe en Production y Preview con el mismo valor (tipo Secret), las 11 migraciones están aplicadas en producción y el código está en `main` (PR #49, merge `27e48fb`). **`PII_KEY` rotada ese mismo día**, con la base aún sin filas cifradas: valor nuevo e idéntico en Production y Preview, fijado con `--force` (sin ventana sin variable) y estrenado por el deploy de Production `3xqwecl4d` (redeploy de `28eui00yi`); `/` responde 200 y los logs no muestran errores de cifrado (§0.2, paso 1). **Queda el backfill** (`POST /api/admin/pii/cifrar`) hasta `restantes` 0, que exige una sesión de administrador (§0.2).
 
 ---
 
@@ -69,7 +69,8 @@ Evidencia: [`evidencias/SONDA_PRODUCCION_2026-11-30.txt`](evidencias/SONDA_PRODU
 ## 0.2 Corte de la migración PII (cifrado en reposo)
 
 > **Estado: migración aplicada y código desplegado (1-dic-2026).** `PII_KEY` existe en Production y
-> Preview con el mismo valor (tipo Secret, creada con `crypto.randomBytes(32)`, nunca impresa), las
+> Preview con el mismo valor (tipo Secret, creada y **rotada** con `crypto.randomBytes(32)` —64
+> caracteres hex—, nunca impresa; valor vigente desde el deploy `3xqwecl4d`), las
 > **11 migraciones** están aplicadas en producción (`migrate deploy` aplicó
 > `20261130120000_pii_cifrado` y `20261201120000_reservations_doc_photo_columns`) y el código viaja
 > en `main` desde el merge del **PR #49** (`27e48fb`), servido por el despliegue de Production
@@ -100,6 +101,16 @@ Las filas existentes quedan con el hash en `NULL` —Postgres admite varios `NUL
    **500** en lugar de guardarse en claro. Preview apunta a la misma base de Neon, así que necesita
    **el mismo valor** para descifrar lo que ya está cifrado; uno distinto responde «No se pudo
    descifrar un dato personal: revisa PII_KEY».
+
+   > **Rotación hecha el 1-dic-2026, antes del backfill.** Con la base aún en **0 filas cifradas**,
+   > `PII_KEY` se regeneró como 64 caracteres hex y se fijó **con el mismo valor en Production y
+   > Preview** mediante `vercel env add --value … --force --sensitive`: sobrescribe en el sitio y no
+   > deja ni un instante el entorno sin variable, a diferencia de `env rm` + `env add` (si el segundo
+   > falla, el despliegue queda sin clave y el valor anterior no es recuperable). Lo estrena el deploy
+   > de Production `3xqwecl4d` (redeploy de `28eui00yi`): `/` responde **200** y los logs de runtime no
+   > muestran errores de `PII_KEY` ni de cifrado. El valor se volcó a un archivo temporal **fuera del
+   > repositorio** para copiarlo al gestor de secretos del comercio. **Después del backfill la clave no
+   > se vuelve a tocar**: la rotación era gratis solo porque no había nada cifrado.
 2. **`npx prisma migrate deploy`** contra `DIRECT_URL` de producción. El build de Vercel no migra.
    Es aditiva (añade columnas `NULL`, retira índices) y no depende de la clave.
 3. **Deploy** (merge a `main`). Aquí el código empieza a cifrar al escribir y a buscar por índice
@@ -206,7 +217,7 @@ del corte anota la fecha y el SHA con el que se retiró.
 **Marcha atrás.** El DDL no se revierte con `prisma migrate resolve`. Antes del backfill un build
 anterior todavía lee las filas viejas en claro; después, revertir mostraría `enc:v1:…` en pantalla y
 volvería a escribir documentos sin hash, así que **se corrige hacia adelante**. `PII_KEY` no se rota
-por prolijidad: cambiarla deja ilegible todo lo cifrado (GCM no guarda la clave). Se guarda una copia
+por prolijidad: cambiarla deja ilegible todo lo cifrado (GCM no guarda la clave) —se rotó una sola vez, el 1-dic-2026, cuando aún había 0 filas cifradas, y esa rotación la estrenó el deploy `3xqwecl4d`—. Se guarda una copia
 en el gestor de secretos del comercio el mismo día que se crea, y el registro del corte anota la hora
 de la migración, `restantes: 0` en ambas tablas y el SHA desplegado.
 
