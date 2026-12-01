@@ -69,7 +69,9 @@ validar en su último correo (la sonda con periodicidad `0 8 * * *`). **No se ha
 | Adjunto | `docs/evidencias/EVIDENCIA_CRON_2026-12-02.txt` — **todavía no existe** |
 
 **Qué afirma:** que el `0 8 * * *` ya está desplegado en Production (PR #40, `ca7b47d`,
-merge `5186dd2`, deploy `kxy5h93hf`), que `vercel crons list` coincide con `vercel.json`
+merge `5186dd2`; lo sirvió primero el deployment `kxy5h93hf` y hoy el cron corre sobre el de
+producción vigente, `hlq3oc44l`, al que está aliasado `https://www.dinamorentacar.co`,
+comprobado el 1-dic-2026 con `vercel alias ls`), que `vercel crons list` coincide con `vercel.json`
 (`modified: []`, `undeployed: []`) y —dicho de frente— que hasta el 1-dic el despliegue seguía
 barriendo cada 10 minutos, por lo que la captura de una corrida diaria solo es válida a partir
 del 2-dic. La sonda sin bearer sigue en **401**. Cierra pidiendo las credenciales productivas
@@ -87,6 +89,13 @@ y la confirmación de la URL de notificación.
 
 **Qué no lleva:** ni acta, ni ZIP de los escenarios, ni fechas comprometidas. Es un correo de
 una sola evidencia.
+
+**Dominio y deployment no son lo mismo.** `www.dinamorentacar.co` y el apex están aliasados al
+deployment de producción, y ese alias se mueve con cada push a `main`: al 1-dic-2026 era
+`hlq3oc44l`, no `kxy5h93hf` (el que sirvió la programación diaria a las 15:40). Por eso el
+borrador cita el **commit** como origen del cambio y deja la URL del deployment como dato
+datado («al 1-dic-2026: …»), con el host real en la captura. No volver a presentarlos como
+sinónimos.
 
 ## Por qué el `.txt` y no el Markdown
 
