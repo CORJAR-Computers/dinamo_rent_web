@@ -238,18 +238,23 @@ export const GET: RequestHandler = async ({ request, url }) => {
     // ademas de en el JSON: un 200 con `deferredCount` solo lo ve quien abra la
     // respuesta, y el sintoma real es un backlog que no baja dia tras dia.
     const deferredCount = pendingPayments.length - results.length;
+    // La consulta lee como mucho SCAN_BATCH_SIZE filas: si vino llena, lo
+    // diferido solo cuenta lo que sobro DENTRO del lote y puede haber pagos
+    // PENDIENTE que ni se leyeron. Por eso el lote lleno avisa tambien cuando no
+    // sobro nada: el conteo nunca es la cola entera.
+    const loteLleno = pendingPayments.length >= SCAN_BATCH_SIZE;
+
     if (deferredCount > 0) {
-      // La consulta lee como mucho SCAN_BATCH_SIZE filas: si vino llena, lo
-      // diferido solo cuenta lo que sobro DENTRO del lote y puede haber pagos
-      // PENDIENTE que ni se leyeron. El aviso lo dice, o el conteo se lee como
-      // si fuera la cola entera.
-      const loteLleno = pendingPayments.length >= SCAN_BATCH_SIZE;
       console.warn(
         `[Cronjob P2P] Barrido incompleto: ${deferredCount} de ${pendingPayments.length} pagos PENDIENTE no cupieron en ${SCAN_TIME_BUDGET_MS} ms; se retoman en la siguiente corrida.${
           loteLleno
             ? ` El lote vino lleno (${SCAN_BATCH_SIZE}): puede haber más pagos PENDIENTE sin mirar.`
             : ''
         }`
+      );
+    } else if (loteLleno) {
+      console.warn(
+        `[Cronjob P2P] Lote lleno (${SCAN_BATCH_SIZE}) sin diferidos: se consultaron los ${results.length} pagos PENDIENTE del lote y puede haber más sin mirar.`
       );
     }
 

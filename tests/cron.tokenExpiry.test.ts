@@ -416,6 +416,29 @@ describe('cron diario — resolución de pagos PENDIENTE', () => {
 		expect(linea).toContain('El lote vino lleno (500)');
 		expect(linea).toContain('sin mirar');
 	});
+
+	it('avisa del lote lleno aunque no quede nada diferido', async () => {
+		const avisos = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		// 500 pagos y consultas instantáneas: caben todos en el presupuesto, así
+		// que `deferredCount` es 0. El lote lleno sigue sin decir nada del total.
+		state.pending = Array.from({ length: 500 }, (_, i) =>
+			pendingPayment({ id: `pay_${i}`, p2pRequestId: String(6000 + i) })
+		);
+
+		const res = await run();
+		const body = (await res.json()) as Obj;
+
+		expect(res.status).toBe(200);
+		expect(body.processedCount).toBe(500);
+		expect(body.deferredCount).toBe(0);
+		expect(avisos).toHaveBeenCalledTimes(1);
+		const [linea] = avisos.mock.calls[0] as [string];
+		// Frase propia: no hay diferidos que contar, solo la cola que no se ve.
+		expect(linea).toContain('Lote lleno (500)');
+		expect(linea).toContain('sin diferidos');
+		expect(linea).toContain('sin mirar');
+		expect(linea).not.toContain('Barrido incompleto');
+	});
 });
 
 describe('cron diario — autorización de la sonda', () => {
