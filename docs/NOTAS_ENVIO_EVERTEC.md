@@ -19,7 +19,7 @@ pendiente — evidencia posterior al despliegue»). Tampoco se versiona.
 
 > **Alcance y estado de este bloque:** lo que sigue hasta «Correo pendiente — evidencia
 > posterior al despliegue» documenta el correo del **29-nov-2026** con los datos de producción,
-> que ya se envió (ver §6.4 de [`HANDOFF_CERTIFICACION_Y_ESTADO.md`](HANDOFF_CERTIFICACION_Y_ESTADO.md)),
+> que ya se envió el 29-nov-2026 (ver §6.4 de [`HANDOFF_CERTIFICACION_Y_ESTADO.md`](HANDOFF_CERTIFICACION_Y_ESTADO.md)),
 > y conserva como registro histórico el paquete del **26-nov-2026** (acta parcial + ZIP con las
 > 8 capturas), que ese envío dejó superado. Sus casillas sin marcar se conservan como registro de
 > lo que quedó sin hacer, no como tareas pendientes: ni ese paquete ni el correo del 29-nov
@@ -165,7 +165,13 @@ Quedan como registro histórico local, sin enviar:
 El correo no promete fechas ni cifras fuera de esa evidencia; si se añade algo,
 debe salir de ahí.
 
-## Antes de enviar
+## Antes de enviar — correo del 29-nov-2026 (cerrado)
+
+> **Registro cerrado: el correo se envió el 29-nov-2026.** La lista se conserva tal como
+> quedó al cierre y no es una lista de tareas. El repo no guarda constancia de si el firmante
+> y el bloque de pendientes del `.txt` se editaron antes de enviarlo, y lo único que seguía
+> vivo —la captura de la sonda— se cubre ahora con el correo de evidencia del cron (ver
+> «Correo pendiente — evidencia posterior al despliegue»). No hay nada que completar aquí.
 
 - [x] Destinatarios y copia identificados (Julián principal, Laura en copia).
 - [x] Remitente confirmado: `tecnologia@dinamorentacar.com`, contacto técnico
@@ -174,14 +180,16 @@ debe salir de ahí.
   repetir la evidencia que ya dieron por válida.
 - [x] Asunto actualizado al del `.txt`.
 - [ ] Sustituir el marcador `[COMPLETAR ANTES DE ENVIAR: …]` por el nombre y el
-  apellido de quien firma.
-- [ ] Capturar la configuración de la sonda en el panel de Vercel y adjuntarla.
-- [ ] Borrar el bloque de pendientes del final del `.txt` antes de enviar.
+  apellido de quien firma — sin constancia en el repo.
+- [ ] Capturar la configuración de la sonda en el panel de Vercel y adjuntarla — no se
+  adjuntó: la programación y su corrida se documentan en el correo de evidencia del cron.
+- [ ] Borrar el bloque de pendientes del final del `.txt` antes de enviar — sin constancia
+  en el repo.
 - [ ] Decidir el corte antes de prometer la prueba de punta a punta: el correo
   anuncia una prueba en producción que requiere `P2P_ENV=prod` y credenciales
-  productivas, y hoy el proyecto sigue con `P2P_ENV=test`.
-- [ ] Enviar desde la cuenta del hilo abierto con Evertec, respondiendo a su
-  mensaje de cierre.
+  productivas, y el proyecto sigue con `P2P_ENV=test` (§6.2 del handoff).
+- [x] Enviado el 29-nov-2026 desde la cuenta del hilo con Evertec, respondiendo a su
+  mensaje de cierre (ver §6.4 del handoff).
 
 ### Registro histórico del paquete del 26-nov-2026
 
