@@ -318,7 +318,7 @@ Si no está en pantalla o en un `requestId` verificable, no existe para el acta.
   de que el `vercel.json` diario esté desplegado —**lo está desde el 1-dic-2026** (PR #40, `5186dd2`, `kxy5h93hf`; al 1-dic-2026 el cron corre en `hlq3oc44l`) — y haya pasado al menos una corrida de las
   08:00 UTC: el script (`scripts/evidencia-cron.mjs`, en `main` desde el PR #41, merge `4b00355`; ventana acotada desde el PR #42, `d847514`)
   no dispara nada, solo documenta lo ocurrido, con la sesión de `vercel` ya autenticada
-  (no hace falta pegar el secreto). Se lanza **sin `--since`**: el default son 24 h acotadas a
+  (no hace falta pegar el secreto). No hace falta pasar `--since`: el default son 24 h acotadas a
   las 15:45 UTC del 1-dic, justo después del último barrido de la recurrencia vieja (15:40:49),
   así que al 2-dic la ventana contiene solo el de las 08:00. Pasar un valor explícito más amplio
   (`--since 24h`, `--since 48h`) reintroduce esa recurrencia y el informe sale `INCOMPLETA`.
