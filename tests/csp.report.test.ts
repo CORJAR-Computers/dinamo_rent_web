@@ -206,6 +206,17 @@ describe("POST /api/csp-report — cuerpo que no se procesa", () => {
     expect(respuesta.status).toBe(204);
     expect(informes()).toHaveLength(0);
   });
+
+  it("un informe sin directiva ni recurso bloqueado no deja línea", async () => {
+    // `normalizar` devuelve null cuando no hay nada accionable: un `{}` no debe
+    // producir una línea vacía que ensucie la búsqueda en los logs.
+    const respuesta = await enviar(
+      peticion(JSON.stringify({ "csp-report": {} })),
+    );
+
+    expect(respuesta.status).toBe(204);
+    expect(informes()).toHaveLength(0);
+  });
 });
 
 describe("POST /api/csp-report — límite por minuto", () => {
