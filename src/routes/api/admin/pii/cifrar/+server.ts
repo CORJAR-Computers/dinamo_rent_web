@@ -56,18 +56,21 @@ const CAMPOS_CLIENTE = {
 /**
  * Condición de "columna todavía en claro": tiene texto y no es ciphertext.
  *
- * Se piden `not: null` y `not: ""` explícitamente. En Postgres una comparación
- * con NULL da NULL, así que solo con `NOT startsWith` las filas cuyo documento
- * está vacío entraban en el lote en cada llamada: `cifrarCampos` no toca las
- * cadenas vacías (no hay nada que cifrar), la fila volvía a salir en la
- * siguiente y `restantes` se quedaba clavado sin llegar nunca a 0.
+ * `not: ""` es imprescindible: sin él las filas cuyo documento está vacío
+ * entraban en el lote en cada llamada (`cifrarCampos` no toca las cadenas
+ * vacías, no hay nada que cifrar), la fila volvía a salir en la siguiente y
+ * `restantes` se quedaba clavado sin llegar nunca a 0.
+ *
+ * El NULL no necesita un `not: null` aparte: en SQL una comparación con NULL da
+ * NULL, así que no casa ni con `not: ""` ni con `NOT startsWith`. Y Prisma
+ * rechaza `not: null` en sus filtros (`Argument \`not\` is missing.`), lo que
+ * hacía fallar la primera consulta del barrido contra la base real.
  */
 function columnasEnClaro<T>(campos: readonly string[]): T[] {
   return campos.map(
     (campo) =>
       ({
         AND: [
-          { [campo]: { not: null } },
           { [campo]: { not: "" } },
           { NOT: { [campo]: { startsWith: PREFIJO_CIFRADO } } },
         ],
