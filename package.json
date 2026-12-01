@@ -19,7 +19,8 @@
     "test:watch": "vitest",
     "generate:index": "node scripts/generate-static-index.mjs",
     "prepare": "git config core.hooksPath scripts/githooks || echo [aviso] no se pudo configurar el hook de git",
-    "docs:pdf": "node scripts/acta-pdf.mjs"
+    "docs:pdf": "node scripts/acta-pdf.mjs",
+    "evidencia:cron": "node scripts/evidencia-cron.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
