@@ -69,10 +69,12 @@ Evidencia: [`evidencias/SONDA_PRODUCCION_2026-11-30.txt`](evidencias/SONDA_PRODU
 ## 0.2 Corte de la migración PII (cifrado en reposo)
 
 > **Estado: pendiente, no aplicada.** La migración `20261130120000_pii_cifrado` viaja en la rama
-> `fix/sync-revision-gaps`; la base de producción sigue con 9 migraciones, así que esta sería la
-> 10.ª. No es parte del corte de PlacetoPay, pero **es condición previa del siguiente `push` a
-> `main`**: ese push despliega solo (§0.1) y el código nuevo escribe `docNumberHash`/`emailHash`,
-> columnas que no existen si la migración no corrió.
+> `fix/sync-revision-gaps`; la base de producción tiene 9 migraciones aplicadas y la rama lleva
+> dos pendientes: esta sería la 10.ª y `20261201120000_reservations_doc_photo_columns` la 11.ª
+> (`IF NOT EXISTS`, porque en producción esas columnas ya existen; allí no cambia nada).
+> `migrate deploy` aplica las dos en la misma pasada. No es parte del corte de PlacetoPay, pero
+> **es condición previa del siguiente `push` a `main`**: ese push despliega solo (§0.1) y el código
+> nuevo escribe `docNumberHash`/`emailHash`, columnas que no existen si la migración no corrió.
 
 **Qué cambia.** Los campos personales de `Customer` (`docNumber`, `names`, `lastnames`, `fullName`,
 `email`, `phone`, `phone2`, `address`, `license`, `licenseExp`) y el snapshot del conductor en
@@ -124,13 +126,20 @@ Las filas existentes quedan con el hash en `NULL` —Postgres admite varios `NUL
 
 ```sql
 SELECT count(*) FILTER (WHERE "docNumber" <> '' AND "docNumber" NOT LIKE 'enc:v1:%') AS en_claro,
-       count(*) FILTER (WHERE "docNumberHash" IS NULL)                              AS sin_hash
+       count(*) FILTER (WHERE "docNumber" <> '' AND "docNumberHash" IS NULL)      AS sin_hash
 FROM customers;
 ```
 
 Ambos contadores deben quedar en 0, y lo mismo sobre `reservations` con
-`customerEmail`/`customerEmailHash`. La respuesta del backfill ya trae esos números
-(`pendientesAntes` y `restantes` por tabla).
+`customerEmail`/`customerEmailHash` y `customerIdNumber`/`customerIdNumberHash`. La
+respuesta del backfill ya trae esos números (`pendientesAntes` y `restantes` por tabla).
+
+El `"docNumber" <> ''` no es un adorno: un cliente sin documento (el de mostrador, al que
+no se le pidió cédula) **no tiene índice ciego y nunca lo tendrá**, porque `cifrarCampos` no
+inventa un hash sobre una cadena vacía. Sin ese filtro el contador nunca llega a 0 y parece
+que el barrido no terminó. Lo mismo vale para `customerEmailHash` y `customerIdNumberHash`
+cuando la columna está vacía. Comprobado en el ensayo del 1-dic-2026 contra Postgres local:
+3 clientes migrados, `restantes` 0 y, sin el filtro, `sin_hash` en 1 por la fila sin cédula.
 
 **Retirar la adopción del heredado** (`adoptarHeredadoSinHash`). Es un puente, no un accesorio
 permanente. Esta misma migración retira el índice de `customers.docNumber`, así que el `UPDATE …
@@ -149,7 +158,7 @@ backfill no basta**: ese contador descuenta los choques de `customers_docNumberH
 ```sql
 SELECT count(*) AS clientes_sin_indice
 FROM customers
-WHERE "docNumberHash" IS NULL;
+WHERE "docNumber" <> '' AND "docNumberHash" IS NULL;
 
 SELECT count(*) AS clientes_con_documento_en_claro
 FROM customers
