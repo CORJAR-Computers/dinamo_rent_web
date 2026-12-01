@@ -331,6 +331,19 @@ Si no está en pantalla o en un `requestId` verificable, no existe para el acta.
   agente `vercel-cron/1.0` en la ventana (no ha corrido), hay más de una (sigue la recurrencia)
   o la última no terminó con **HTTP 200**. El `.txt` se escribe igual y la línea `Estado:` dice
   cuál falta; no se envía a Evertec hasta que diga `COMPLETA`.
+- **La cuenta es por ruta, no por agente global.** La ventana `--since 24h` debe contener exactamente
+  una petición de `vercel-cron/1.0` **en `/api/cron/p2p-check-pending`**. La consulta filtra por
+  `requestPath` y el conteo solo mira esa ruta: el cron del feed (`/api/cron/sync-feed-health`,
+  `0 7 * * *`) usa el mismo agente, así que contar «todas las peticiones del programador» haría salir
+  `INCOMPLETA` cualquier informe. Al revisar el `.txt`, comprobar que los registros citados son los
+  de la sonda y no los del feed.
+- **Un 200 no equivale a «barrido completo».** El `200` prueba que el programador disparó y que la
+  función respondió; no prueba que haya mirado todas las sesiones pendientes. Si la respuesta trae
+  `deferredCount` mayor que 0, la corrida terminó bien pero dejó pagos `PENDIENTE` sin revisar (el
+  barrido se acota por lote y por tiempo, y el log lo anota como «Barrido incompleto»). Ese campo
+  existe en el endpoint con lote acotado de la rama de trabajo; en `main` el endpoint corta con
+  `take: 200`/`take: 20` **sin reportar** lo que quedó fuera, así que allí el `.txt` no distingue un
+  barrido completo de uno parcial: no afirmarlo sin la respuesta completa o el `SyncLog` de la corrida.
 - Una notificación de re-tokenización no se puede asociar al pago: el `Payment`
   no guarda el `requestId` de esa sesión hasta que existe `create-session`. La
   trazabilidad de esas sesiones vive en el `SyncLog`.
