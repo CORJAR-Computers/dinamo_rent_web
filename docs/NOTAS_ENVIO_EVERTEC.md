@@ -29,7 +29,7 @@ pendiente — evidencia posterior al despliegue»). Tampoco se versiona.
 
 | Campo | Valor |
 |---|---|
-| Remitente | `tecnologia@dinamorentacar.com` — **confirmado**: es el correo de contacto técnico declarado en `docs/DOCUMENTO_TECNICO_PLACETOPAY.md` §9. Debe salir de la cuenta del hilo abierto con Evertec, para que la respuesta llegue a la misma conversación |
+| Remitente | `gerencia@dinamorentacar.com` — la cuenta desde la que salió el correo del 29-nov (§6.4 del handoff) y la del hilo abierto con Evertec. `tecnologia@dinamorentacar.com` es el contacto técnico declarado en `docs/DOCUMENTO_TECNICO_PLACETOPAY.md` §9, no el remitente |
 | Destinatario | Julián Esteban Guerrero Guzmán — `Julian.GuerreroGuzman@evertecinc.com` |
 | Copia | Laura Calle Ávila — `Laura.Calle@evertecinc.com` |
 | Asunto | `Certificación finalizada — datos de producción del comercio (URLs, lenguaje y sonda)` — tomado del `.txt`; el asunto del borrador anterior (validación del 26-nov y capturas) ya no describe el correo |
@@ -63,7 +63,7 @@ validar en su último correo (la sonda con periodicidad `0 8 * * *`). **No se ha
 | Borrador | `docs/RESPUESTA_EVERTEC_EVIDENCIA_CRON.txt` — texto plano pegable, UTF-8, saltos LF. No versionado (`.gitignore`: `docs/RESPUESTA_EVERTEC*.txt`) |
 | Destinatario | Julián Esteban Guerrero Guzmán — `Julian.GuerreroGuzman@evertecinc.com` |
 | Copia | Laura Calle Ávila — `Laura.Calle@evertecinc.com` |
-| Remitente | `tecnologia@dinamorentacar.com`, la cuenta del hilo abierto con Evertec |
+| Remitente | `gerencia@dinamorentacar.com`, la cuenta del hilo abierto con Evertec (§6.4 del handoff) |
 | Asunto | Certificación PlacetoPay — programación diaria de la sonda desplegada y evidencia del barrido |
 | Adjunto | `docs/evidencias/EVIDENCIA_CRON_2026-12-02.txt` — **todavía no existe** |
 
@@ -175,8 +175,9 @@ debe salir de ahí.
 > «Correo pendiente — evidencia posterior al despliegue»). No hay nada que completar aquí.
 
 - [x] Destinatarios y copia identificados (Julián principal, Laura en copia).
-- [x] Remitente confirmado: `tecnologia@dinamorentacar.com`, contacto técnico
-  declarado en el documento de PlacetoPay.
+- [x] Remitente confirmado: `gerencia@dinamorentacar.com`, la cuenta desde la que
+  salió el correo (§6.4 del handoff); `tecnologia@` es el contacto técnico del
+  documento de PlacetoPay.
 - [x] Cuerpo alineado con el cierre de Evertec: sin acta, sin PDF, sin ZIP y sin
   repetir la evidencia que ya dieron por válida.
 - [x] Asunto actualizado al del `.txt`.
@@ -205,7 +206,7 @@ debe salir de ahí.
 - [x] Sin fechas comprometidas en el texto.
 - [x] El cobro de 1.000 COP aparece solo en el punto 4, como corrida interna.
 - [ ] Sustituir el marcador `[COMPLETAR ANTES DE ENVIAR: …]` por el nombre y apellido de quien firma.
-- [x] Remitente confirmado: `tecnologia@dinamorentacar.com` (contacto técnico declarado en el documento de PlacetoPay).
+- [x] Remitente confirmado: `gerencia@dinamorentacar.com` (la cuenta del envío; `tecnologia@` es el contacto técnico declarado en el documento de PlacetoPay).
 - [x] ZIP verificado: 8 capturas, 479 KB, `SHA-256` idéntico al que cita el correo.
 - [x] PDF del acta regenerado desde el `.md` de `main` y revisado por texto: 6 páginas, sin el pendiente de capturas.
 - [ ] Adjuntar el PDF (`docs/ACTA_CERTIFICACION_EVERTEC_2026-11-26.pdf`) o el `.md`; no ambos.
