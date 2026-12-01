@@ -9,7 +9,10 @@ import { isCronAuthorized } from '#lib/server/cronAuth.js';
  * Guía de Certificación Evertec WC (Sección 3.4):
  * "Se encarga de consumir el método QuerySession sobre las transacciones
  *  que quedaron en estado PENDIENTE en la base de datos."
- * Frecuencia: Cada 10 minutos en certificación / Cada 24 horas en producción.
+ * Frecuencia: un unico barrido cada 24 h (`vercel.json` -> `0 8 * * *`, 03:00
+ * Colombia). Segun la certificacion de Evertec, la URL de Notificacion es el
+ * mecanismo principal de actualizacion de estados; esta sonda queda como
+ * contingencia para lo que siga PENDIENTE, no como sondeo recurrente.
  */
 export const GET: RequestHandler = async ({ request, url }) => {
   try {
