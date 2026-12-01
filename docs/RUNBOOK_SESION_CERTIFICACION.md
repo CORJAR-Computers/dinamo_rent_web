@@ -313,14 +313,19 @@ Si no está en pantalla o en un `requestId` verificable, no existe para el acta.
 - `GET /api/cron/p2p-check-pending` exige `Authorization: Bearer $CRON_SECRET` en todos los entornos; Vercel Cron añade la cabecera sola cuando el secreto existe. `?test=true` solo se acepta con `NODE_ENV` distinto de `production`.
 - `vercel.json` programa `p2p-check-pending` **una vez al día** (`0 8 * * *`, 08:00 UTC / 03:00 Colombia):
   es el barrido de contingencia que pidió Evertec el 30-nov-2026. La actualización normal de estados
-  llega por la URL de Notificación; no hay sondeo cada 10 minutos.
+  llega por la URL de Notificación; no hay sondeo cada 10 minutos. Hasta el **1-dic-2026** eso no era cierto en Production: el `0 8 * * *` vivía solo en el `vercel.json` de la rama de trabajo y el programador de Vercel seguía en `*/10 * * * *`. Ya está desplegado (PR #40, merge `5186dd2`, deploy `kxy5h93hf`; `vercel crons list` → `modified: []`, `undeployed: []`).
 - **Evidencia de esa programación y su corrida (`npm run evidencia:cron`).** Se lanza **después**
-  de que el `vercel.json` diario esté desplegado y haya pasado al menos una corrida de las
+  de que el `vercel.json` diario esté desplegado —**lo está desde el 1-dic-2026** (PR #40, `5186dd2`, `kxy5h93hf`)— y haya pasado al menos una corrida de las
   08:00 UTC: el script no dispara nada, solo documenta lo ocurrido, con la sesión de `vercel`
   ya autenticada (no hace falta pegar el secreto). Ventana por defecto `--since 24h`, que cubre
   justo un barrido; se alarga (`--since 48h`) si la corrida quedó fuera de las últimas 24 h.
   Escribe `docs/evidencias/EVIDENCIA_CRON_<fecha>.txt` con el listado de crons de Vercel y el
   registro de peticiones de la ruta.
+- **Primera captura válida: después del barrido del 2-dic-2026 a las 08:00 UTC** (03:00
+  Colombia). La tomada el 1-dic salió `INCOMPLETA` —contaba las 99 ejecuciones de la recurrencia
+  de 10 minutos— y se descartó en vez de versionarse; `docs/evidencias/` solo guarda evidencia
+  válida. Con el barrido del 2-dic la ventana `--since 24h` contiene exactamente una petición
+  de `vercel-cron/1.0` con HTTP 200.
 - El informe sale **`INCOMPLETA`** (código 1) cuando: la programación registrada no es la de
   `vercel.json` (falta desplegar), los crons están deshabilitados, no hay ninguna petición con
   agente `vercel-cron/1.0` en la ventana (no ha corrido), hay más de una (sigue la recurrencia)

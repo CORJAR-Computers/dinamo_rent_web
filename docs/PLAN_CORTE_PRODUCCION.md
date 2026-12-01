@@ -21,7 +21,7 @@ re-tokenización y prueba de dinero real, no como un redeploy.
 
 ---
 
-> **Actualizado el 30-nov-2026:** §0.1 y §0.1.1 recogen lo verificado contra el despliegue real (migraciones al día, despliegue automático desde `main`, dos crons en `vercel.json`, correo enviado a Evertec). Lo único que sigue bloqueando el corte son las credenciales productivas y el registro de la URL de notificación en la cuenta de producción de Evertec.
+> **Actualizado el 30-nov-2026:** §0.1 y §0.1.1 recogen lo verificado contra el despliegue real (migraciones al día, despliegue automático desde `main`, dos crons en `vercel.json`, correo enviado a Evertec). Lo único que sigue bloqueando el corte son las credenciales productivas y el registro de la URL de notificación en la cuenta de producción de Evertec. **Actualizado el 1-dic-2026:** la programación diaria de la sonda (`0 8 * * *`) quedó desplegada en Production con el PR #40 (merge `5186dd2`, deploy `kxy5h93hf`); la evidencia posterior al despliegue se captura tras el barrido del 2-dic a las 08:00 UTC.
 
 ## 0.1 Traspaso de cuenta y dominio (27-nov-2026)
 
@@ -30,7 +30,7 @@ El proyecto ya vive en la cuenta de Dinamo (**team `Dinamo-Corjar`, plan pro**) 
 **Ya verificado** (no hay que repetirlo el día del corte):
 
 - Proyecto, dominio `dinamorentacar.com` + `www` (adjuntos y verificados) y alias al despliegue productivo vigente.
-- Link de Git (`CORJAR-Computers/dinamo_rent_web`, `main`) y cron `/api/cron/p2p-check-pending` `0 8 * * *` intactos tras la transferencia. ✅ **Superado el 29-nov-2026:** con el proyecto en plan Pro hay **dos** crons en `vercel.json` y la sonda pasó a `*/10 * * * *` (cada 10 minutos) y, tras la respuesta de Evertec del 30-nov-2026, volvió a `0 8 * * *` (un barrido cada 24 h); `sync-feed-health` quedó diaria en `0 7 * * *` (commit `4256d88`). Vale lo que diga `vercel.json` en `main`, no lo que decía el panel el 27-nov.
+- Link de Git (`CORJAR-Computers/dinamo_rent_web`, `main`) y cron `/api/cron/p2p-check-pending` `0 8 * * *` intactos tras la transferencia. ✅ **Superado el 29-nov-2026:** con el proyecto en plan Pro hay **dos** crons en `vercel.json` y la sonda pasó a `*/10 * * * *` (cada 10 minutos) y, tras la respuesta de Evertec del 30-nov-2026, la sonda debía volver a `0 8 * * *` (un barrido cada 24 h; `sync-feed-health` quedó diaria en `0 7 * * *`, commit `4256d88`). **El cambio no llegó a Production hasta el 1-dic-2026:** vivía solo en el `vercel.json` de la rama de trabajo, así que el programador de Vercel siguió barriendo cada 10 minutos (99 ejecuciones en 24 h). Se publicó en `main` con el PR #40 (commit `ca7b47d`, merge `5186dd2`) y el deploy de Production `kxy5h93hf` lo dejó en `0 8 * * *`: `vercel crons list` → `modified: []`, `undeployed: []`, `enabled: true`. Vale lo que diga `vercel.json` en `main`, no lo que decía el panel el 27-nov, y desde el 1-dic lo desplegado coincide con él.
 - `CRON_SECRET` creado en Production y sonda verificada: 401 sin cabecera, **200** con `Authorization: Bearer …`.
 
 **Pendiente y bloqueante para T0:**
@@ -56,7 +56,7 @@ Comprobado contra el despliegue productivo, sin tocar datos. Sustituye a lo que 
 | `GET /api/cron/p2p-check-pending` sin bearer | `401` JSON (fail closed) |
 | Migraciones web | Al día (`Database schema is up to date!`, 9 migraciones) |
 | Despliegue automático desde `main` | Último `03b7f8b` en `success` el 30-nov 00:39 UTC |
-| Sonda programada | Dos crons: `p2p-check-pending` `0 8 * * *` (barrido único cada 24 h, 08:00 UTC) y `sync-feed-health` `0 7 * * *` |
+| Sonda programada | Dos crons: `p2p-check-pending` `0 8 * * *` (barrido único cada 24 h, 08:00 UTC) y `sync-feed-health` `0 7 * * *`. Esta fila es la lectura de `vercel.json`; el programador de Vercel seguía en `*/10 * * * *` porque el diario vivía solo en la rama. **Desplegado el 1-dic-2026** (PR #40, `5186dd2`, `kxy5h93hf`); la captura de una corrida diaria se toma tras el barrido del 2-dic 08:00 UTC |
 | Correo a Evertec | **Enviado el 29-nov-2026** con la URL `.co` y la notificación `.co`; pendiente la respuesta (§6.4 del handoff) |
 
 Evidencia: [`evidencias/SONDA_PRODUCCION_2026-11-30.txt`](evidencias/SONDA_PRODUCCION_2026-11-30.txt), que marca como superado el registro del 27-nov. El `.com` sigue en Hostinger y no sirve la aplicación: un `POST` a `dinamorentacar.com/api/webhooks/placetopay` devuelve `200` HTML sin procesar nada, por eso la URL registrada en Evertec debe ser la de `.co`.
