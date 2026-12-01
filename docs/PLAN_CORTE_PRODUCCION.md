@@ -104,6 +104,10 @@ Las filas existentes quedan con el hash en `NULL` —Postgres admite varios `NUL
    idempotente (una fila está pendiente mientras alguna columna personal siga en claro) y solo
    responde `POST`: sin sesión devuelve 401.
 
+5. **Retirar la adopción del heredado** (días después, no en esta ventana). Es un puente, no algo
+   permanente: mientras siga, cada reserva y cada cliente sincronizado pagan un `UPDATE` que ya no
+   encuentra nada que adoptar. Cuándo y cómo, en «Retirar la adopción del heredado», más abajo.
+
 > ⚠️ **El backfill sigue siendo obligatorio.** `POST /api/reservations` y
 > `POST /api/sync/customers` buscan al cliente por `docNumberHash`, y una fila antigua lo tiene en
 > `NULL`. Para que eso no parta el maestro en dos, las dos rutas adoptan primero al heredado:
@@ -112,6 +116,9 @@ Las filas existentes quedan con el hash en `NULL` —Postgres admite varios `NUL
 > y el correo del cliente siguen en claro en la base (la adopción solo escribe el hash), y un
 > duplicado que ya exista no se fusiona —la adopción devuelve 0 y el backfill reporta el
 > conflicto—.
+>
+> Las dos rutas dejan de adoptar en cuanto el barrido termina de verdad: ver «Retirar la adopción
+> del heredado», más abajo.
 
 **Comprobación** (solo lectura, sin datos personales):
 
@@ -124,6 +131,52 @@ FROM customers;
 Ambos contadores deben quedar en 0, y lo mismo sobre `reservations` con
 `customerEmail`/`customerEmailHash`. La respuesta del backfill ya trae esos números
 (`pendientesAntes` y `restantes` por tabla).
+
+**Retirar la adopción del heredado** (`adoptarHeredadoSinHash`). Es un puente, no un accesorio
+permanente. Esta misma migración retira el índice de `customers.docNumber`, así que el `UPDATE …
+WHERE "docNumberHash" IS NULL AND "docNumber" = …` que corre al principio de cada reserva y de cada
+cliente sincronizado no tiene índice que lo acote: recorre `customers` entera, y abre una escritura
+en el camino caliente, para no escribir nada. Su trabajo lo hereda el backfill: mientras alguna fila
+siga sin índice ciego, la vía de arreglo es volver a correrlo.
+
+*Cuándo.* Cuando la comprobación previa dé 0 y siga dando 0 tras un ciclo completo de escrituras —al
+menos un barrido del ERP (`POST /api/sync/customers`) y unos días de reservas—. **`restantes: 0` del
+backfill no basta**: ese contador descuenta los choques de `customers_docNumberHash_key` (van en
+`conflictos`, aparte), así que puede haber filas con el hash en NULL y `restantes` en 0.
+
+*Comprobación previa* (solo lectura, sin datos personales; las dos tienen que dar 0):
+
+```sql
+SELECT count(*) AS clientes_sin_indice
+FROM customers
+WHERE "docNumberHash" IS NULL;
+
+SELECT count(*) AS clientes_con_documento_en_claro
+FROM customers
+WHERE "docNumber" <> '' AND "docNumber" NOT LIKE 'enc:v1:%';
+```
+
+Si el segundo no es 0, quedan filas que el backfill todavía ve como pendientes: se corre otra vez y
+se repite la comprobación. Si el primero no es 0 con el segundo en 0, es un duplicado que choca con
+la clave única: se fusiona a mano. En ninguno de los dos casos se retira la adopción.
+
+*Cómo.* Un PR aparte, sin migración y sin tocar `PII_KEY`, que:
+
+- quita `adoptarHeredadoSinHash(db, cleanDoc)` de `POST /api/reservations` y de
+  `POST /api/sync/customers`;
+- quita el `...(heredadosAdoptados > 0 ? { docNumber: cleanDoc } : {})` de los dos `upsert`/`update`:
+  existía solo para cifrar, en esa misma escritura, el documento en claro de la fila recién adoptada,
+  y sin adopción no queda ninguna;
+- borra `adoptarHeredadoSinHash` de `src/lib/server/pii.ts`, la emulación de `$executeRaw` de
+  `tests/helpers/fakePrisma.ts` y las pruebas `tests/pii.heredado.test.ts` y
+  `tests/sync.customers.heredado.test.ts`; el aviso ⚠️ del backfill pasa a leerse como historia;
+- se despliega como cualquier otro cambio. No hay prisa por hacerlo: el coste es un recorrido de más
+  por petición, no un fallo.
+
+*Después.* Si vuelve a aparecer un `docNumberHash` en NULL —una carga hecha por fuera de la
+aplicación, un import del ERP por SQL— el padrón se parte otra vez: la ruta no ve esa fila por hash
+y crea el duplicado. La reparación es correr el backfill, no reintroducir la adopción. El registro
+del corte anota la fecha y el SHA con el que se retiró.
 
 **Marcha atrás.** El DDL no se revierte con `prisma migrate resolve`. Antes del backfill un build
 anterior todavía lee las filas viejas en claro; después, revertir mostraría `enc:v1:…` en pantalla y
