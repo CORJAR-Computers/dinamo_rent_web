@@ -104,12 +104,14 @@ Las filas existentes quedan con el hash en `NULL` —Postgres admite varios `NUL
    idempotente (una fila está pendiente mientras alguna columna personal siga en claro) y solo
    responde `POST`: sin sesión devuelve 401.
 
-> ⚠️ **Sin backfill los clientes recurrentes se duplican.** `POST /api/reservations` y
-> `POST /api/sync/customers` buscan al cliente por `docNumberHash`; una fila antigua tiene el hash
-> en `NULL`, la búsqueda no la encuentra y se crea otro `Customer` para el mismo documento. El
-> maestro de clientes se parte en dos, el historial de reservas deja de estar junto y el sync del
-> ERP trae al mismo cliente dos veces. No falla nada visible —la reserva se crea igual—, así que el
-> backfill se corre en la misma ventana del deploy, no «al día siguiente».
+> ⚠️ **El backfill sigue siendo obligatorio.** `POST /api/reservations` y
+> `POST /api/sync/customers` buscan al cliente por `docNumberHash`, y una fila antigua lo tiene en
+> `NULL`. Para que eso no parta el maestro en dos, las dos rutas adoptan primero al heredado:
+> `adoptarHeredadoSinHash` compara el `docNumber` en claro y le rellena el índice ciego. Aun así el
+> backfill corre en la misma ventana del deploy, no «al día siguiente»: hasta que pasa, el documento
+> y el correo del cliente siguen en claro en la base (la adopción solo escribe el hash), y un
+> duplicado que ya exista no se fusiona —la adopción devuelve 0 y el backfill reporta el
+> conflicto—.
 
 **Comprobación** (solo lectura, sin datos personales):
 

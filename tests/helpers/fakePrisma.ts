@@ -198,6 +198,13 @@ export function crearPrismaFalso() {
   const operaciones: { customer: Modelo; reservation: Modelo } = {
     customer: {
       findMany: async (a) => listar(store.customers, a),
+      // Lo usa `POST /api/sync/customers` para buscar por `docNumberHash`.
+      findUnique: async (a) => {
+        const fila = store.customers.find(
+          (c) => evaluar(c, a.where as Where) === true,
+        );
+        return fila ? proyectar(fila, a.select as Fila | undefined) : null;
+      },
       count: async (a) =>
         store.customers.filter((c) => evaluar(c, a.where as Where) === true)
           .length,
@@ -217,6 +224,16 @@ export function crearPrismaFalso() {
       update: async (a) => {
         escrituras.customer += 1;
         return actualizar(store.customers, a);
+      },
+      // Lo usa `POST /api/sync/customers` cuando el documento no está en el padrón.
+      create: async (a) => {
+        escrituras.customer += 1;
+        const fila = {
+          id: `cli_${store.customers.length + 1}`,
+          ...(a.data as Fila),
+        };
+        store.customers.push(fila);
+        return { ...fila };
       },
       upsert: async (a) => {
         const existente = store.customers.find(
