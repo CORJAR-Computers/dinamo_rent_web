@@ -341,7 +341,7 @@ model RateLimitCounter {
   endpoint  String
   count     Int      @default(1)
   resetAt   DateTime
-  updatedAt DateTime @updatedAt
+  updatedAt DateTime @updatedAt @default(now())
 
   @@index([resetAt])
   @@map("rate_limit_counters")
