@@ -40,6 +40,7 @@ El proyecto ya vive en la cuenta de Dinamo (**team `Dinamo-Corjar`, plan pro**) 
 - [ ] **URL de notificación registrada en la cuenta de producción de Evertec**: `https://www.dinamorentacar.co/api/webhooks/placetopay`.
 - [ ] `P2P_ENV=prod` + credenciales productivas: es el propio corte (§4).
 - [x] **Migración de la Fase A aplicada** — ✅ **Verificado el 30-nov-2026:** `npx prisma migrate status` contra la base de producción responde *«Database schema is up to date!»*, con 9 migraciones encontradas (incluidas `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). Deja de ser un paso del día del corte. Enunciado original: «`npx prisma migrate deploy` (migraciones `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). El build de Vercel no migra; sin ella, webhook, sonda, cobro y feed responden 500 al escribir `syncRevision`». Verificación SQL y rollback en [`RUNBOOK_FASE_A_SYNC_ERP.md`](RUNBOOK_FASE_A_SYNC_ERP.md).
+- [ ] **`PII_KEY` creada y migración PII aplicada**: el siguiente `push` a `main` no debe salir sin las dos (§0.2). El backfill hasta `restantes` 0 va en la misma ventana del deploy.
 
 ---
 
@@ -62,6 +63,72 @@ Comprobado contra el despliegue productivo, sin tocar datos. Sustituye a lo que 
 Evidencia: [`evidencias/SONDA_PRODUCCION_2026-11-30.txt`](evidencias/SONDA_PRODUCCION_2026-11-30.txt), que marca como superado el registro del 27-nov. El `.com` sigue en Hostinger y no sirve la aplicación: un `POST` a `dinamorentacar.com/api/webhooks/placetopay` devuelve `200` HTML sin procesar nada, por eso la URL registrada en Evertec debe ser la de `.co`.
 
 **Lo que sigue bloqueando el corte:** las credenciales productivas y el registro de la URL en la cuenta de producción de Evertec. Todo lo demás de esta lista está hecho.
+
+---
+
+## 0.2 Corte de la migración PII (cifrado en reposo)
+
+> **Estado: pendiente, no aplicada.** La migración `20261130120000_pii_cifrado` viaja en la rama
+> `fix/sync-revision-gaps`; la base de producción sigue con 9 migraciones, así que esta sería la
+> 10.ª. No es parte del corte de PlacetoPay, pero **es condición previa del siguiente `push` a
+> `main`**: ese push despliega solo (§0.1) y el código nuevo escribe `docNumberHash`/`emailHash`,
+> columnas que no existen si la migración no corrió.
+
+**Qué cambia.** Los campos personales de `Customer` (`docNumber`, `names`, `lastnames`, `fullName`,
+`email`, `phone`, `phone2`, `address`, `license`, `licenseExp`) y el snapshot del conductor en
+`Reservation` (`customerName`, `customerLastname`, `customerEmail`, `customerPhone`,
+`customerIdNumber`, `customerLicense`, `customerLicenseExp`, `customerHotel`) se guardan con
+AES-256-GCM bajo el prefijo `enc:v1:`. El IV es aleatorio por valor, así que la unicidad y los
+filtros no pueden apoyarse en esas columnas: la migración retira `customers_docNumber_key` y los
+índices de `docNumber`, `email`, `customerEmail` y `customerIdNumber`, y añade cuatro índices ciegos
+(`docNumberHash`, `emailHash`, `customerEmailHash`, `customerIdNumberHash`) que rellena el backfill.
+Las filas existentes quedan con el hash en `NULL` —Postgres admite varios `NULL` en un índice
+único—, así que el despliegue no se bloquea.
+
+**Orden (no se puede invertir):**
+
+1. **`PII_KEY` en Production y Preview**: 32 bytes en base64 o 64 caracteres hex
+   (`openssl rand -base64 32`), cargada por stdin y de tipo Secret. Sin ella, con
+   `NODE_ENV=production`, `src/lib/server/pii.ts` falla cerrado: clientes y reservas responden
+   **500** en lugar de guardarse en claro. Preview apunta a la misma base de Neon, así que necesita
+   **el mismo valor** para descifrar lo que ya está cifrado; uno distinto responde «No se pudo
+   descifrar un dato personal: revisa PII_KEY».
+2. **`npx prisma migrate deploy`** contra `DIRECT_URL` de producción. El build de Vercel no migra.
+   Es aditiva (añade columnas `NULL`, retira índices) y no depende de la clave.
+3. **Deploy** (merge a `main`). Aquí el código empieza a cifrar al escribir y a buscar por índice
+   ciego. Con la migración aplicada y la clave puesta, las filas viejas se siguen leyendo en claro:
+   `descifrar()` devuelve tal cual lo que no lleva el prefijo `enc:v1:`.
+4. **Backfill hasta `restantes` 0**: `POST /api/admin/pii/cifrar` con la cookie de sesión de
+   administrador (`dinamo_admin_session`); primero `?dryRun=true` para ver el volumen y después
+   `?lote=500`, repitiendo hasta que `clientes.restantes` y `reservas.restantes` sean 0. Es
+   idempotente (una fila está pendiente mientras alguna columna personal siga en claro) y solo
+   responde `POST`: sin sesión devuelve 401.
+
+> ⚠️ **Sin backfill los clientes recurrentes se duplican.** `POST /api/reservations` y
+> `POST /api/sync/customers` buscan al cliente por `docNumberHash`; una fila antigua tiene el hash
+> en `NULL`, la búsqueda no la encuentra y se crea otro `Customer` para el mismo documento. El
+> maestro de clientes se parte en dos, el historial de reservas deja de estar junto y el sync del
+> ERP trae al mismo cliente dos veces. No falla nada visible —la reserva se crea igual—, así que el
+> backfill se corre en la misma ventana del deploy, no «al día siguiente».
+
+**Comprobación** (solo lectura, sin datos personales):
+
+```sql
+SELECT count(*) FILTER (WHERE "docNumber" <> '' AND "docNumber" NOT LIKE 'enc:v1:%') AS en_claro,
+       count(*) FILTER (WHERE "docNumberHash" IS NULL)                              AS sin_hash
+FROM customers;
+```
+
+Ambos contadores deben quedar en 0, y lo mismo sobre `reservations` con
+`customerEmail`/`customerEmailHash`. La respuesta del backfill ya trae esos números
+(`pendientesAntes` y `restantes` por tabla).
+
+**Marcha atrás.** El DDL no se revierte con `prisma migrate resolve`. Antes del backfill un build
+anterior todavía lee las filas viejas en claro; después, revertir mostraría `enc:v1:…` en pantalla y
+volvería a escribir documentos sin hash, así que **se corrige hacia adelante**. `PII_KEY` no se rota
+por prolijidad: cambiarla deja ilegible todo lo cifrado (GCM no guarda la clave). Se guarda una copia
+en el gestor de secretos del comercio el mismo día que se crea, y el registro del corte anota la hora
+de la migración, `restantes: 0` en ambas tablas y el SHA desplegado.
 
 ---
 
