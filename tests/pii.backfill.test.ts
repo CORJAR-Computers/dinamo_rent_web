@@ -3,6 +3,7 @@ import {
   CAMPOS_PII_CLIENTE,
   PREFIJO_CIFRADO,
   datosClienteCifrados,
+  datosReservaCifrados,
   hashDocumento,
   hashEmail,
   olvidarClaves,
@@ -376,5 +377,80 @@ describe("POST /api/admin/pii/cifrar — choque de docNumberHash", () => {
     // El contador de escrituras del fake cuenta intentos, no filas guardadas.
     expect(escrituras.customer).toBe(2);
     expect(cifrado(store.customers[0].docNumber)).toBe(false);
+  });
+});
+
+describe("POST /api/admin/pii/cifrar — filas parcialmente cifradas", () => {
+  it("no rehashea un documento ya cifrado y conserva su índice", async () => {
+    const documento = "1020304050";
+    // Fila a medio migrar: el documento ya es ciphertext (con su hash bueno)
+    // pero el nombre y el teléfono siguen en claro. Al rehashear el ciphertext,
+    // el índice dejaba de corresponder al documento real.
+    const previo = datosClienteCifrados({
+      docNumber: documento,
+      email: "ana@example.com",
+    });
+    store.customers.push(
+      cliente(
+        {
+          docNumber: previo.docNumber,
+          docNumberHash: previo.docNumberHash,
+          email: previo.email,
+          emailHash: previo.emailHash,
+          names: "Ana",
+          phone: "3001234567",
+        },
+        1,
+      ),
+    );
+
+    const { status, body } = await correr();
+
+    expect(status).toBe(200);
+    expect(body.clientes.escritos).toBe(1);
+    expect(body.clientes.conflictos).toBe(0);
+    expect(body.clientes.restantes).toBe(0);
+
+    const fila = store.customers[0] as Fila;
+    // El ciphertext no se toca y el hash sigue siendo el del documento real.
+    expect(fila.docNumber).toBe(previo.docNumber);
+    expect(fila.docNumberHash).toBe(previo.docNumberHash);
+    expect(fila.emailHash).toBe(previo.emailHash);
+    // Si se hubiera rehasheado, el hash sería el del ciphertext: distinto.
+    expect(fila.docNumberHash).not.toBe(hashDocumento(String(fila.docNumber)));
+    // Y lo que sí estaba en claro se cifra.
+    expect(cifrado(fila.names)).toBe(true);
+    expect(cifrado(fila.phone)).toBe(true);
+  });
+
+  it("hace lo mismo con el snapshot de una reserva", async () => {
+    const previo = datosReservaCifrados({
+      customerIdNumber: "1020304050",
+      customerEmail: "ana@example.com",
+    });
+    store.reservations.push(
+      reserva(
+        {
+          customerIdNumber: previo.customerIdNumber,
+          customerIdNumberHash: previo.customerIdNumberHash,
+          customerEmail: previo.customerEmail,
+          customerEmailHash: previo.customerEmailHash,
+          customerPhone: "3001234567",
+        },
+        1,
+      ),
+    );
+
+    const { status, body } = await correr();
+
+    expect(status).toBe(200);
+    expect(body.reservas.escritas).toBe(1);
+    expect(body.reservas.restantes).toBe(0);
+
+    const fila = store.reservations[0] as Fila;
+    expect(fila.customerIdNumber).toBe(previo.customerIdNumber);
+    expect(fila.customerIdNumberHash).toBe(previo.customerIdNumberHash);
+    expect(fila.customerEmailHash).toBe(previo.customerEmailHash);
+    expect(cifrado(fila.customerPhone)).toBe(true);
   });
 });

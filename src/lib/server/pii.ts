@@ -218,29 +218,56 @@ function descifrarCampos<T extends Fila>(
 /**
  * Datos de escritura de `Customer`: cifra los campos personales y rellena los
  * índices ciegos que usa el `where` (documento y correo).
+ *
+ * Los índices solo se calculan sobre texto en claro. Si el valor ya viene
+ * cifrado (`enc:v1:`) no se rehashea: el backfill lee filas a medio migrar del
+ * cliente crudo, y hashear un ciphertext dejaba el índice apuntando a la nada
+ * —el documento real ya no se encontraba y el cliente se duplicaba—. En ese
+ * caso no se toca la columna del hash, que conserva el valor bueno.
  */
 export function datosClienteCifrados<T extends Fila>(
   data: T
 ): T & { docNumberHash?: string; emailHash?: string } {
   const salida = cifrarCampos(data, CAMPOS_PII_CLIENTE) as Fila;
-  if (typeof data.docNumber === "string" && data.docNumber !== "") {
+  if (
+    typeof data.docNumber === "string" &&
+    data.docNumber !== "" &&
+    !esCifrado(data.docNumber)
+  ) {
     salida.docNumberHash = hashDocumento(data.docNumber);
   }
-  if (typeof data.email === "string" && data.email !== "") {
+  if (
+    typeof data.email === "string" &&
+    data.email !== "" &&
+    !esCifrado(data.email)
+  ) {
     salida.emailHash = hashEmail(data.email);
   }
   return salida as T & { docNumberHash?: string; emailHash?: string };
 }
 
-/** Datos de escritura de `Reservation`: cifra el snapshot del conductor. */
+/**
+ * Datos de escritura de `Reservation`: cifra el snapshot del conductor.
+ *
+ * Igual que en el cliente, los índices ciegos solo se recalculan sobre texto en
+ * claro: un documento ya cifrado no se rehashea y conserva su hash.
+ */
 export function datosReservaCifrados<T extends Fila>(
   data: T
 ): T & { customerEmailHash?: string; customerIdNumberHash?: string } {
   const salida = cifrarCampos(data, CAMPOS_PII_RESERVA) as Fila;
-  if (typeof data.customerEmail === "string" && data.customerEmail !== "") {
+  if (
+    typeof data.customerEmail === "string" &&
+    data.customerEmail !== "" &&
+    !esCifrado(data.customerEmail)
+  ) {
     salida.customerEmailHash = hashEmail(data.customerEmail);
   }
-  if (typeof data.customerIdNumber === "string" && data.customerIdNumber !== "") {
+  if (
+    typeof data.customerIdNumber === "string" &&
+    data.customerIdNumber !== "" &&
+    !esCifrado(data.customerIdNumber)
+  ) {
     salida.customerIdNumberHash = hashDocumento(data.customerIdNumber);
   }
   return salida as T & { customerEmailHash?: string; customerIdNumberHash?: string };
