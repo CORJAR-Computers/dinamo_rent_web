@@ -239,8 +239,17 @@ export const GET: RequestHandler = async ({ request, url }) => {
     // respuesta, y el sintoma real es un backlog que no baja dia tras dia.
     const deferredCount = pendingPayments.length - results.length;
     if (deferredCount > 0) {
+      // La consulta lee como mucho SCAN_BATCH_SIZE filas: si vino llena, lo
+      // diferido solo cuenta lo que sobro DENTRO del lote y puede haber pagos
+      // PENDIENTE que ni se leyeron. El aviso lo dice, o el conteo se lee como
+      // si fuera la cola entera.
+      const loteLleno = pendingPayments.length >= SCAN_BATCH_SIZE;
       console.warn(
-        `[Cronjob P2P] Barrido incompleto: ${deferredCount} de ${pendingPayments.length} pagos PENDIENTE no cupieron en ${SCAN_TIME_BUDGET_MS} ms; se retoman en la siguiente corrida.`
+        `[Cronjob P2P] Barrido incompleto: ${deferredCount} de ${pendingPayments.length} pagos PENDIENTE no cupieron en ${SCAN_TIME_BUDGET_MS} ms; se retoman en la siguiente corrida.${
+          loteLleno
+            ? ` El lote vino lleno (${SCAN_BATCH_SIZE}): puede haber más pagos PENDIENTE sin mirar.`
+            : ''
+        }`
       );
     }
 
