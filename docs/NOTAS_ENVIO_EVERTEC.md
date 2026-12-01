@@ -80,8 +80,8 @@ y la confirmación de la URL de notificación.
 **Antes de enviar:**
 
 - [ ] Captura del barrido del **2-dic-2026 a las 08:00 UTC** con línea `Estado: COMPLETA`
-  (`node scripts/evidencia-cron.mjs --since 24h`, desde la rama de trabajo: el script no está
-  en `main`; versionar el `.txt` resultante en `docs/evidencias/`). **No enviar con una captura
+  (`npm run evidencia:cron -- --since 24h`, o `node scripts/evidencia-cron.mjs --since 24h`, ya
+  en `main` desde el PR #41, merge `4b00355`; versionar el `.txt` resultante en `docs/evidencias/`). **No enviar con una captura
   `INCOMPLETA`**: la del 1-dic contaba las 99 ejecuciones de la recurrencia anterior y se descartó.
 - [ ] Sustituir el marcador `[COMPLETAR ANTES DE ENVIAR: nombre y apellido del firmante]`.
 - [ ] Revisar que los datos del despliegue citados en el borrador sigan siendo los de `main`.
