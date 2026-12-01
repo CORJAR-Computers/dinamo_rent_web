@@ -130,6 +130,23 @@ por prolijidad: cambiarla deja ilegible todo lo cifrado (GCM no guarda la clave)
 en el gestor de secretos del comercio el mismo día que se crea, y el registro del corte anota la hora
 de la migración, `restantes: 0` en ambas tablas y el SHA desplegado.
 
+**Aviso — el bloque de `syncRevision` que devuelve `prisma migrate diff` es un falso positivo.**
+Prisma no modela secuencias: `reservation_sync_revision_seq` existe solo en el SQL de
+`20261128120000_sync_revision_cursor` y `schema.prisma` no puede declararla (`syncRevision` no lleva
+`@default`). Por eso `migrate diff` —y con él `migrate dev`— propone poner el default y borrar la
+secuencia:
+
+```sql
+ALTER TABLE "reservations" ALTER COLUMN "syncRevision" SET DEFAULT nextval('reservation_sync_revision_seq'), ...;
+DROP SEQUENCE "reservation_sync_revision_seq";
+```
+
+**No lo generes ni lo apliques.** `nextSyncRevision` (`src/lib/server/syncEvents.ts`) toma el número
+con `SELECT nextval('reservation_sync_revision_seq')` y la ruta de reservas nunca envía
+`syncRevision`; sin la secuencia los `INSERT` de reservas fallan y todo `bumpSyncRevision` responde
+**500** (webhook de Evertec, sonda, cobro y feed). El corte se aplica con `npx prisma migrate deploy`;
+si `migrate status` o `migrate diff` vuelven a señalar ese bloque, se ignora.
+
 ---
 
 ## 1. Qué cambia exactamente (hechos del código)
