@@ -114,6 +114,11 @@ describe("cifrado — feed de sincronización con el ERP", () => {
     expect(clienteEnviado.docNumber).toBe("1020304050");
     expect(clienteEnviado.email).toBe("ana@example.com");
     expect(clienteEnviado.names).toBe("Ana");
+    // Lo que `SyncLog` deja de llevar (documento y nombre) sigue llegando por el
+    // feed, que es el contrato del ERP, junto con el código y el id interno con
+    // los que el log identifica la reserva y al cliente.
+    expect(enviada.code).toBe("DIN-2026-0001");
+    expect(clienteEnviado.id).toBe(store.customers[0].id);
     expect(clienteEnviado.docNumberHash).toBeUndefined();
     expect(clienteEnviado.emailHash).toBeUndefined();
   });

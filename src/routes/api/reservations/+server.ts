@@ -410,12 +410,13 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
           entityId: reservation.id,
           action: 'CREATE',
           status: 'PENDING',
-          message: `Reserva web ${code} creada para ${customer.fullName} (${customer.docNumber})`,
+          // `sync_logs` se guarda en texto plano: el cliente se nombra por su id
+          // interno y la reserva por su código. El documento y el nombre viajan
+          // en la reserva y en el feed, no en el log, que anularía el cifrado.
+          message: `Reserva web ${code} creada para el cliente ${customer.id}`,
           payload: {
             code,
             customerId: customer.id,
-            customerDoc: customer.docNumber,
-            customerName: customer.fullName,
             vehicle: vehicle.name,
             totalAmount,
             pickupDate: start.toISOString(),
