@@ -340,7 +340,8 @@ describe('cron diario — resolución de pagos PENDIENTE', () => {
 		expect(state.queryTimeouts).toEqual([10_000]);
 	});
 
-	it('al agotarse el presupuesto corta y deferredCount refleja lo no procesado', async () => {
+	it('al agotarse el presupuesto corta, avisa y deferredCount refleja lo no procesado', async () => {
+		const avisos = vi.spyOn(console, 'warn').mockImplementation(() => {});
 		// 25 pendientes y 10 s por consulta: entran cinco y los otros veinte
 		// esperan a la corrida siguiente. El reloj es simulado porque el tope
 		// real son 45 s.
@@ -363,9 +364,27 @@ describe('cron diario — resolución de pagos PENDIENTE', () => {
 		expect(state.queryCalls).toEqual(['2000', '2001', '2002', '2003', '2004']);
 		expect(body.processedCount).toBe(5);
 		expect(body.deferredCount).toBe(20);
+		// El aviso existe para que el barrido incompleto no dependa de leer el
+		// JSON: 20 de 25 se quedaron fuera por el presupuesto.
+		expect(avisos).toHaveBeenCalledTimes(1);
+		const [linea] = avisos.mock.calls[0] as [string];
+		expect(linea).toContain('20 de 25');
+		expect(linea).toContain('PENDIENTE');
 		// Lo diferido no se consulta ni se escribe: simplemente espera.
 		expect(body.results).toHaveLength(5);
 		expect(state.paymentUpdates).toHaveLength(0);
+	});
+
+	it('una corrida que cabe no deja aviso en el log', async () => {
+		const avisos = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		state.pending = [pendingPayment()];
+
+		const res = await run();
+		const body = (await res.json()) as Obj;
+
+		expect(res.status).toBe(200);
+		expect(body.deferredCount).toBe(0);
+		expect(avisos).not.toHaveBeenCalled();
 	});
 });
 

@@ -232,13 +232,24 @@ export const GET: RequestHandler = async ({ request, url }) => {
       }
     }
 
+    // Lo que no cupo en el presupuesto de esta corrida (normalmente 0). Si es
+    // mayor que cero, el barrido diario no alcanzo a conciliar todo el backlog y
+    // esos pagos siguen PENDIENTE hasta la corrida siguiente. Se avisa en el log
+    // ademas de en el JSON: un 200 con `deferredCount` solo lo ve quien abra la
+    // respuesta, y el sintoma real es un backlog que no baja dia tras dia.
+    const deferredCount = pendingPayments.length - results.length;
+    if (deferredCount > 0) {
+      console.warn(
+        `[Cronjob P2P] Barrido incompleto: ${deferredCount} de ${pendingPayments.length} pagos PENDIENTE no cupieron en ${SCAN_TIME_BUDGET_MS} ms; se retoman en la siguiente corrida.`
+      );
+    }
+
     return Response.json({
       ok: true,
       timestamp: new Date().toISOString(),
       // Una entrada por pago consultado, asi que es tambien el procesado.
       processedCount: results.length,
-      // Lo que no cupo en el presupuesto de esta corrida (normalmente 0).
-      deferredCount: pendingPayments.length - results.length,
+      deferredCount,
       expiredTokenCount: expiredTokens.length,
       expiredTokens,
       ...(expirationErrors.length > 0 ? { expirationErrors } : {}),
