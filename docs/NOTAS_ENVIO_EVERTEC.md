@@ -80,9 +80,11 @@ y la confirmación de la URL de notificación.
 **Antes de enviar:**
 
 - [ ] Captura del barrido del **2-dic-2026 a las 08:00 UTC** con línea `Estado: COMPLETA`
-  (`npm run evidencia:cron -- --since 24h`, o `node scripts/evidencia-cron.mjs --since 24h`, ya
+  (`npm run evidencia:cron -- --since 2026-12-01T15:45:00Z`, ya
   en `main` desde el PR #41, merge `4b00355`; versionar el `.txt` resultante en `docs/evidencias/`). **No enviar con una captura
   `INCOMPLETA`**: la del 1-dic contaba las 99 ejecuciones de la recurrencia anterior y se descartó.
+  La ventana se ancla justo después del despliegue de las 15:40 UTC: `--since 24h` a esa hora
+  arranca el 1-dic a las 08:00 y arrastra 47 ejecuciones de la recurrencia vieja.
 - [ ] Sustituir el marcador `[COMPLETAR ANTES DE ENVIAR: nombre y apellido del firmante]`.
 - [ ] Revisar que los datos del despliegue citados en el borrador sigan siendo los de `main`.
 - [ ] Enviarlo desde la cuenta del hilo con Evertec.
