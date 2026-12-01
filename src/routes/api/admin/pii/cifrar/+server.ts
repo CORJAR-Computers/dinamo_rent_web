@@ -17,7 +17,12 @@ import {
  * y `reservations` por lotes, cifra los campos personales y rellena sus índices
  * ciegos. Es idempotente: una fila está pendiente mientras alguna de sus
  * columnas personales tenga texto en claro, así que se puede llamar tantas
- * veces como haga falta hasta que `restantes` llegue a 0.
+ * veces como haga falta hasta que `restantes` llegue a 0. Un choque de
+ * `docNumberHash` —dos filas con el mismo documento, una ya cifrada: el
+ * duplicado que deja la ventana entre el despliegue y este barrido— no se
+ * resuelve aquí; hay que fusionar los clientes a mano. Se cuenta en
+ * `conflictos`, no se reintenta y no suma a `restantes`, para que el bucle del
+ * runbook termine aunque queden filas sin migrar.
  *
  * Usa `dbSinPii` a propósito: el cliente normal descifraría al leer y no habría
  * forma de distinguir lo migrado de lo que falta.
@@ -95,6 +100,40 @@ const CAMPOS_RESERVA = {
   customerHotel: true,
 } as const;
 
+/** Contadores de un lote: lo que se escribió y lo que chocó con el índice. */
+type CuentaLote = { escritos: number; conflictos: number };
+
+/**
+ * `P2002` es la violación de un índice único. En este barrido solo puede venir
+ * de `customers_docNumberHash_key`: otra fila ya tiene el hash del documento.
+ */
+function esConflictoDeHash(e: unknown): boolean {
+  return (
+    typeof e === "object" &&
+    e !== null &&
+    (e as { code?: string }).code === "P2002"
+  );
+}
+
+/**
+ * Cifra una fila y actualiza los contadores. Un choque de índice único se cuenta
+ * y se sigue con la siguiente; cualquier otro error (base caída, timeout) se
+ * propaga, porque devolver 200 con `restantes` mayor de 0 ocultaría que no se
+ * migró nada.
+ */
+async function cifrarFila(
+  cuenta: CuentaLote,
+  escribir: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await escribir();
+    cuenta.escritos += 1;
+  } catch (e) {
+    if (!esConflictoDeHash(e)) throw e;
+    cuenta.conflictos += 1;
+  }
+}
+
 export const POST: RequestHandler = async ({ url, cookies }) => {
   if (!isUserAdmin(cookies)) {
     return Response.json(
@@ -127,38 +166,60 @@ export const POST: RequestHandler = async ({ url, cookies }) => {
         dbSinPii.reservation.count({ where: pendienteReserva }),
       ]);
 
+    const cuentaClientes: CuentaLote = { escritos: 0, conflictos: 0 };
+    const cuentaReservas: CuentaLote = { escritos: 0, conflictos: 0 };
+
     if (!dryRun) {
       for (const { id, ...resto } of clientes) {
-        await dbSinPii.customer.update({
-          where: { id },
-          data: datosClienteCifrados({ ...resto }),
-        });
+        await cifrarFila(cuentaClientes, () =>
+          dbSinPii.customer.update({
+            where: { id },
+            data: datosClienteCifrados({ ...resto }),
+          }),
+        );
       }
       for (const { id, ...resto } of reservas) {
-        await dbSinPii.reservation.update({
-          where: { id },
-          data: datosReservaCifrados({ ...resto }),
-        });
+        await cifrarFila(cuentaReservas, () =>
+          dbSinPii.reservation.update({
+            where: { id },
+            data: datosReservaCifrados({ ...resto }),
+          }),
+        );
       }
     }
 
-    // `restantes` es lo que quedará tras esta llamada, no lo que había antes.
-    // Es exacto porque cada fila del lote se cifra entera y sale de pendientes.
-    const procesados = dryRun ? 0 : clientes.length;
-    const procesadas = dryRun ? 0 : reservas.length;
+    // `restantes` son las filas que una llamada posterior todavía puede migrar:
+    // pendientes menos las escritas y menos los conflictos. Se calcula sobre
+    // escrituras reales (no sobre el tamaño del lote) y los conflictos quedan
+    // fuera a propósito: no se resuelven solos y, si contaran, el bucle del
+    // runbook no terminaría nunca. La respuesta los publica en `conflictos`.
+    const escritosClientes = dryRun ? 0 : cuentaClientes.escritos;
+    const conflictosClientes = dryRun ? 0 : cuentaClientes.conflictos;
+    const escritasReservas = dryRun ? 0 : cuentaReservas.escritos;
+    const conflictosReservas = dryRun ? 0 : cuentaReservas.conflictos;
 
     return Response.json({
       ok: true,
       dryRun,
       clientes: {
         procesados: clientes.length,
+        escritos: escritosClientes,
+        conflictos: conflictosClientes,
         pendientesAntes: clientesPendientes,
-        restantes: Math.max(0, clientesPendientes - procesados),
+        restantes: Math.max(
+          0,
+          clientesPendientes - escritosClientes - conflictosClientes,
+        ),
       },
       reservas: {
         procesadas: reservas.length,
+        escritas: escritasReservas,
+        conflictos: conflictosReservas,
         pendientesAntes: reservasPendientes,
-        restantes: Math.max(0, reservasPendientes - procesadas),
+        restantes: Math.max(
+          0,
+          reservasPendientes - escritasReservas - conflictosReservas,
+        ),
       },
     });
   } catch (e) {

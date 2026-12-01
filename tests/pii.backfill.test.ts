@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CAMPOS_PII_CLIENTE,
   PREFIJO_CIFRADO,
+  datosClienteCifrados,
   hashDocumento,
   hashEmail,
   olvidarClaves,
@@ -73,8 +74,20 @@ type Respuesta = {
   ok: boolean;
   error?: string;
   dryRun?: boolean;
-  clientes: { procesados: number; pendientesAntes: number; restantes: number };
-  reservas: { procesadas: number; pendientesAntes: number; restantes: number };
+  clientes: {
+    procesados: number;
+    escritos: number;
+    conflictos: number;
+    pendientesAntes: number;
+    restantes: number;
+  };
+  reservas: {
+    procesadas: number;
+    escritas: number;
+    conflictos: number;
+    pendientesAntes: number;
+    restantes: number;
+  };
 };
 
 async function correr(params = ""): Promise<{
@@ -295,5 +308,73 @@ describe("POST /api/admin/pii/cifrar — contador de pendientes", () => {
 
     expect(restantes).toEqual([1, 0]);
     expect(escrituras.customer).toBe(2);
+  });
+});
+
+describe("POST /api/admin/pii/cifrar — choque de docNumberHash", () => {
+  it("cuenta el conflicto, no aborta la petición y sigue con el resto del lote", async () => {
+    // El duplicado que deja la ventana entre el despliegue y el barrido: la fila
+    // vieja sigue en claro y la que creó el código nuevo ya tiene el hash.
+    const documento = "1020304050";
+    const yaCifrado = datosClienteCifrados({
+      docNumber: documento,
+      names: "Ana",
+      email: "ana@example.com",
+    });
+
+    store.customers.push(cliente({ docNumber: documento, names: "Ana" }, 1));
+    store.customers.push(cliente({ ...yaCifrado }, 2));
+    store.customers.push(clienteConDatos(3));
+    store.reservations.push(
+      reserva({ customerIdNumber: "1030", customerName: "Luis" }, 1),
+    );
+
+    const { status, body } = await correr("?lote=10");
+
+    // La petición no se cae: el choque es una fila, no el lote.
+    expect(status).toBe(200);
+    // La ya cifrada no está pendiente; sí la vieja y la normal.
+    expect(body.clientes.pendientesAntes).toBe(2);
+    expect(body.clientes.escritos).toBe(1);
+    expect(body.clientes.conflictos).toBe(1);
+    expect(body.clientes.restantes).toBe(0);
+    // Y la reserva del mismo lote se migró igual.
+    expect(body.reservas.escritas).toBe(1);
+    expect(body.reservas.restantes).toBe(0);
+
+    const [vieja, duplicada, normal] = store.customers as Fila[];
+    // La conflictiva se queda en claro y sin hash: hay que fusionarla a mano.
+    expect(vieja.docNumber).toBe(documento);
+    expect(vieja.docNumberHash).toBeUndefined();
+    expect(duplicada.docNumberHash).toBe(yaCifrado.docNumberHash);
+    expect(cifrado(normal.docNumber)).toBe(true);
+  });
+
+  it("deja restantes en 0 en las llamadas siguientes, sin bucle", async () => {
+    const documento = "1020304050";
+    const yaCifrado = datosClienteCifrados({
+      docNumber: documento,
+      names: "Ana",
+    });
+    store.customers.push(cliente({ docNumber: documento, names: "Ana" }, 1));
+    store.customers.push(cliente({ ...yaCifrado }, 2));
+
+    const primera = await correr();
+    expect(primera.status).toBe(200);
+    expect(primera.body.clientes.conflictos).toBe(1);
+    expect(primera.body.clientes.restantes).toBe(0);
+
+    // La fila sigue pendiente en la base, pero el contador ya no la cuenta:
+    // repetir la llamada no es la forma de resolverla.
+    const segunda = await correr();
+    expect(segunda.status).toBe(200);
+    expect(segunda.body.clientes.pendientesAntes).toBe(1);
+    expect(segunda.body.clientes.escritos).toBe(0);
+    expect(segunda.body.clientes.conflictos).toBe(1);
+    expect(segunda.body.clientes.restantes).toBe(0);
+
+    // El contador de escrituras del fake cuenta intentos, no filas guardadas.
+    expect(escrituras.customer).toBe(2);
+    expect(cifrado(store.customers[0].docNumber)).toBe(false);
   });
 });

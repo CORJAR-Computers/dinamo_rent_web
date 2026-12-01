@@ -165,11 +165,33 @@ export function crearPrismaFalso() {
     );
   }
 
+  /**
+   * Impone la única clave única que importa al backfill:
+   * `customers_docNumberHash_key`. Si otra fila ya tiene ese hash, el update
+   * falla como en Postgres, con un `P2002` de Prisma. Es lo que hace visible el
+   * duplicado que deja la ventana entre el despliegue y el barrido.
+   */
+  function exigirDocumentoUnico(filas: Fila[], fila: Fila, cambios: Fila): void {
+    const hash = cambios.docNumberHash;
+    if (hash === undefined || hash === null) return;
+    const repetido = filas.find(
+      (otra) => otra !== fila && otra.docNumberHash === hash,
+    );
+    if (!repetido) return;
+    const error = new Error(
+      "[fake prisma] Unique constraint failed on the fields: (`docNumberHash`)",
+    ) as Error & { code: string };
+    error.code = "P2002";
+    throw error;
+  }
+
   function actualizar(filas: Fila[], a: Fila): Fila {
     const { id } = a.where as { id?: string };
     const fila = filas.find((f) => f.id === id);
     if (!fila) throw new Error(`[fake prisma] no existe ${id}`);
-    Object.assign(fila, a.data as Fila);
+    const cambios = a.data as Fila;
+    exigirDocumentoUnico(filas, fila, cambios);
+    Object.assign(fila, cambios);
     return { ...fila };
   }
 
