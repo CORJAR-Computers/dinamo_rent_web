@@ -327,7 +327,9 @@ describe('PlaceToPay en producción: nunca simula', () => {
 		vi.stubEnv('P2P_ENV', 'test');
 		vi.stubEnv('P2P_LOGIN', 'comercio-sandbox');
 		vi.stubEnv('P2P_TRAN_KEY', 'clave-sandbox');
-		const fetchSpy = vi.fn(
+		// La firma importa: sin parámetros `mock.calls` queda como tupla vacía y
+		// no se puede leer la segunda posición para inspeccionar el `init`.
+		const fetchSpy = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
 			async () =>
 				new Response(JSON.stringify({ status: { status: 'OK', message: 'En proceso' } }), {
 					status: 200,
@@ -338,12 +340,12 @@ describe('PlaceToPay en producción: nunca simula', () => {
 
 		// La sonda diaria pasa su tope y el `fetch` lleva la señal de aborto.
 		await queryPaymentSession('123456', 10_000);
-		const conTope = fetchSpy.mock.calls[0][1] as RequestInit | undefined;
+		const conTope = fetchSpy.mock.calls[0][1];
 		expect(conTope?.signal).toBeInstanceOf(AbortSignal);
 
 		// Sin tope, la llamada va como siempre.
 		await queryPaymentSession('123456');
-		const sinTope = fetchSpy.mock.calls[1][1] as RequestInit | undefined;
+		const sinTope = fetchSpy.mock.calls[1][1];
 		expect(sinTope?.signal).toBeUndefined();
 	});
 });
