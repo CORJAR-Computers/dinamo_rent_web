@@ -15,6 +15,10 @@ El correo de **evidencia posterior al despliegue** es un envío distinto, con su
 propio borrador: `docs/RESPUESTA_EVERTEC_EVIDENCIA_CRON.txt` (ver «Correo
 pendiente — evidencia posterior al despliegue»). Tampoco se versiona.
 
+El correo de **evidencia posterior al despliegue** es un envío distinto, con su
+propio borrador: `docs/RESPUESTA_EVERTEC_EVIDENCIA_CRON.txt` (ver «Correo
+pendiente — evidencia posterior al despliegue»). Tampoco se versiona.
+
 ---
 
 > **Alcance y estado de este bloque:** lo que sigue hasta «Correo pendiente — evidencia
@@ -98,6 +102,40 @@ deployment de producción, y ese alias se mueve con cada push a `main`: al 1-dic
 borrador cita el **commit** como origen del cambio y deja la URL del deployment como dato
 datado («al 1-dic-2026: …»), con el host real en la captura. No volver a presentarlos como
 sinónimos.
+
+## Correo pendiente — evidencia posterior al despliegue (1-dic-2026)
+
+Envío **nuevo**, no parte del paquete del 26-nov: cierra el punto que Evertec pidió
+validar en su último correo (la sonda con periodicidad `0 8 * * *`). **No se ha enviado.**
+
+| Campo | Valor |
+|---|---|
+| Borrador | `docs/RESPUESTA_EVERTEC_EVIDENCIA_CRON.txt` — texto plano pegable, UTF-8, saltos LF, 78 líneas. No versionado (`.gitignore`: `docs/RESPUESTA_EVERTEC*.txt`) |
+| Destinatario | Julián Esteban Guerrero Guzmán — `Julian.GuerreroGuzman@evertecinc.com` |
+| Copia | Laura Calle Ávila — `Laura.Calle@evertecinc.com` |
+| Remitente | `tecnologia@dinamorentacar.com`, la cuenta del hilo abierto con Evertec |
+| Asunto | Certificación PlacetoPay — programación diaria de la sonda desplegada y evidencia del barrido |
+| Adjunto | `docs/evidencias/EVIDENCIA_CRON_2026-12-02.txt` — **todavía no existe** |
+
+**Qué afirma:** que el `0 8 * * *` ya está desplegado en Production (PR #40, `ca7b47d`,
+merge `5186dd2`, deploy `kxy5h93hf`), que `vercel crons list` coincide con `vercel.json`
+(`modified: []`, `undeployed: []`) y —dicho de frente— que hasta el 1-dic el despliegue seguía
+barriendo cada 10 minutos, por lo que la captura de una corrida diaria solo es válida a partir
+del 2-dic. La sonda sin bearer sigue en **401**. Cierra pidiendo las credenciales productivas
+y la confirmación de la URL de notificación.
+
+**Antes de enviar:**
+
+- [ ] Captura del barrido del **2-dic-2026 a las 08:00 UTC** con línea `Estado: COMPLETA`
+  (`node scripts/evidencia-cron.mjs --since 24h`, desde la rama de trabajo: el script no está
+  en `main`; versionar el `.txt` resultante en `docs/evidencias/`). **No enviar con una captura
+  `INCOMPLETA`**: la del 1-dic contaba las 99 ejecuciones de la recurrencia anterior y se descartó.
+- [ ] Sustituir el marcador `[COMPLETAR ANTES DE ENVIAR: nombre y apellido del firmante]`.
+- [ ] Revisar que los datos del despliegue citados en el borrador sigan siendo los de `main`.
+- [ ] Enviarlo desde la cuenta del hilo con Evertec.
+
+**Qué no lleva:** ni acta, ni ZIP de los escenarios, ni fechas comprometidas. Es un correo de
+una sola evidencia.
 
 ## Por qué el `.txt` y no el Markdown
 

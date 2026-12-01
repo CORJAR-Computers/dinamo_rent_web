@@ -75,6 +75,8 @@ vi.mock('#lib/server/db.js', () => {
 			findUnique: async () => null
 		},
 		customer: { upsert: async () => customer },
+		// La adopción del cliente heredado (`$executeRaw`): no hay heredados aquí.
+		$executeRaw: async () => 0,
 		$transaction: async (arg: unknown) => {
 			state.transactionCalls += 1;
 			return (arg as (client: unknown) => Promise<unknown>)(txn);

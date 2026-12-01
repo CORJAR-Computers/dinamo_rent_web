@@ -18,6 +18,13 @@
 # inalcanzable: el rate limit vive en la tabla `rate_limit_counters` y, sin base,
 # `checkRateLimit` cae al respaldo en memoria y el verde de login no probaría
 # nada. tests/rateLimit.shared.test.ts falla si eso ocurre.
+#
+# tests/pii.corte.migraciones.test.ts recorre el corte PII del runbook sobre una
+# base desechable de ese mismo servidor (`PII_CORTE_DATABASE_URL`): aplica solo
+# las migraciones anteriores al cifrado, siembra filas heredadas, aplica las
+# pendientes, corre la adopción y el backfill hasta `restantes` 0 y ejecuta las
+# consultas de comprobación, con el caso de duplicado preexistente. La base se
+# crea y se borra en la ejecución; no toca la de los demás tests.
 # El objetivo es que este check esté marcado como "required" en GitHub para que
 # bloquee los merges con errores.
 name: Check
@@ -66,6 +73,8 @@ jobs:
       # no conecte a la base de datos, así que se proveen valores dummy de CI.
       DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
       DIRECT_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+      # Servidor donde la prueba del corte PII crea y borra su propia base.
+      PII_CORTE_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
     steps:
       - name: Checkout
         uses: actions/checkout@v4

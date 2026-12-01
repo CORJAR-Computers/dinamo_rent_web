@@ -40,6 +40,7 @@ El proyecto ya vive en la cuenta de Dinamo (**team `Dinamo-Corjar`, plan pro**) 
 - [ ] **URL de notificación registrada en la cuenta de producción de Evertec**: `https://www.dinamorentacar.co/api/webhooks/placetopay`.
 - [ ] `P2P_ENV=prod` + credenciales productivas: es el propio corte (§4).
 - [x] **Migración de la Fase A aplicada** — ✅ **Verificado el 30-nov-2026:** `npx prisma migrate status` contra la base de producción responde *«Database schema is up to date!»*, con 9 migraciones encontradas (incluidas `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). Deja de ser un paso del día del corte. Enunciado original: «`npx prisma migrate deploy` (migraciones `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). El build de Vercel no migra; sin ella, webhook, sonda, cobro y feed responden 500 al escribir `syncRevision`». Verificación SQL y rollback en [`RUNBOOK_FASE_A_SYNC_ERP.md`](RUNBOOK_FASE_A_SYNC_ERP.md).
+- [ ] **`PII_KEY` creada y migración PII aplicada**: el siguiente `push` a `main` no debe salir sin las dos (§0.2). El backfill hasta `restantes` 0 va en la misma ventana del deploy.
 
 ---
 
@@ -62,6 +63,153 @@ Comprobado contra el despliegue productivo, sin tocar datos. Sustituye a lo que 
 Evidencia: [`evidencias/SONDA_PRODUCCION_2026-11-30.txt`](evidencias/SONDA_PRODUCCION_2026-11-30.txt), que marca como superado el registro del 27-nov. El `.com` sigue en Hostinger y no sirve la aplicación: un `POST` a `dinamorentacar.com/api/webhooks/placetopay` devuelve `200` HTML sin procesar nada, por eso la URL registrada en Evertec debe ser la de `.co`.
 
 **Lo que sigue bloqueando el corte:** las credenciales productivas y el registro de la URL en la cuenta de producción de Evertec. Todo lo demás de esta lista está hecho.
+
+---
+
+## 0.2 Corte de la migración PII (cifrado en reposo)
+
+> **Estado: pendiente, no aplicada.** La migración `20261130120000_pii_cifrado` viaja en la rama
+> `fix/sync-revision-gaps`; la base de producción tiene 9 migraciones aplicadas y la rama lleva
+> dos pendientes: esta sería la 10.ª y `20261201120000_reservations_doc_photo_columns` la 11.ª
+> (`IF NOT EXISTS`, porque en producción esas columnas ya existen; allí no cambia nada).
+> `migrate deploy` aplica las dos en la misma pasada. No es parte del corte de PlacetoPay, pero
+> **es condición previa del siguiente `push` a `main`**: ese push despliega solo (§0.1) y el código
+> nuevo escribe `docNumberHash`/`emailHash`, columnas que no existen si la migración no corrió.
+
+**Qué cambia.** Los campos personales de `Customer` (`docNumber`, `names`, `lastnames`, `fullName`,
+`email`, `phone`, `phone2`, `address`, `license`, `licenseExp`) y el snapshot del conductor en
+`Reservation` (`customerName`, `customerLastname`, `customerEmail`, `customerPhone`,
+`customerIdNumber`, `customerLicense`, `customerLicenseExp`, `customerHotel`) se guardan con
+AES-256-GCM bajo el prefijo `enc:v1:`. El IV es aleatorio por valor, así que la unicidad y los
+filtros no pueden apoyarse en esas columnas: la migración retira `customers_docNumber_key` y los
+índices de `docNumber`, `email`, `customerEmail` y `customerIdNumber`, y añade cuatro índices ciegos
+(`docNumberHash`, `emailHash`, `customerEmailHash`, `customerIdNumberHash`) que rellena el backfill.
+Las filas existentes quedan con el hash en `NULL` —Postgres admite varios `NULL` en un índice
+único—, así que el despliegue no se bloquea.
+
+**Orden (no se puede invertir):**
+
+1. **`PII_KEY` en Production y Preview**: 32 bytes en base64 o 64 caracteres hex
+   (`openssl rand -base64 32`), cargada por stdin y de tipo Secret. Sin ella, con
+   `NODE_ENV=production`, `src/lib/server/pii.ts` falla cerrado: clientes y reservas responden
+   **500** en lugar de guardarse en claro. Preview apunta a la misma base de Neon, así que necesita
+   **el mismo valor** para descifrar lo que ya está cifrado; uno distinto responde «No se pudo
+   descifrar un dato personal: revisa PII_KEY».
+2. **`npx prisma migrate deploy`** contra `DIRECT_URL` de producción. El build de Vercel no migra.
+   Es aditiva (añade columnas `NULL`, retira índices) y no depende de la clave.
+3. **Deploy** (merge a `main`). Aquí el código empieza a cifrar al escribir y a buscar por índice
+   ciego. Con la migración aplicada y la clave puesta, las filas viejas se siguen leyendo en claro:
+   `descifrar()` devuelve tal cual lo que no lleva el prefijo `enc:v1:`.
+4. **Backfill hasta `restantes` 0**: `POST /api/admin/pii/cifrar` con la cookie de sesión de
+   administrador (`dinamo_admin_session`); primero `?dryRun=true` para ver el volumen y después
+   `?lote=500`, repitiendo hasta que `clientes.restantes` y `reservas.restantes` sean 0. Es
+   idempotente (una fila está pendiente mientras alguna columna personal siga en claro) y solo
+   responde `POST`: sin sesión devuelve 401.
+
+5. **Retirar la adopción del heredado** (días después, no en esta ventana). Es un puente, no algo
+   permanente: mientras siga, cada reserva y cada cliente sincronizado pagan un `UPDATE` que ya no
+   encuentra nada que adoptar. Cuándo y cómo, en «Retirar la adopción del heredado», más abajo.
+
+> ⚠️ **El backfill sigue siendo obligatorio.** `POST /api/reservations` y
+> `POST /api/sync/customers` buscan al cliente por `docNumberHash`, y una fila antigua lo tiene en
+> `NULL`. Para que eso no parta el maestro en dos, las dos rutas adoptan primero al heredado:
+> `adoptarHeredadoSinHash` compara el `docNumber` en claro y le rellena el índice ciego. Aun así el
+> backfill corre en la misma ventana del deploy, no «al día siguiente»: hasta que pasa, el documento
+> y el correo del cliente siguen en claro en la base (la adopción solo escribe el hash), y un
+> duplicado que ya exista no se fusiona —la adopción devuelve 0 y el backfill reporta el
+> conflicto—.
+>
+> Las dos rutas dejan de adoptar en cuanto el barrido termina de verdad: ver «Retirar la adopción
+> del heredado», más abajo.
+
+**Comprobación** (solo lectura, sin datos personales):
+
+```sql
+SELECT count(*) FILTER (WHERE "docNumber" <> '' AND "docNumber" NOT LIKE 'enc:v1:%') AS en_claro,
+       count(*) FILTER (WHERE "docNumber" <> '' AND "docNumberHash" IS NULL)      AS sin_hash
+FROM customers;
+```
+
+Ambos contadores deben quedar en 0, y lo mismo sobre `reservations` con
+`customerEmail`/`customerEmailHash` y `customerIdNumber`/`customerIdNumberHash`. La
+respuesta del backfill ya trae esos números (`pendientesAntes` y `restantes` por tabla).
+
+El `"docNumber" <> ''` no es un adorno: un cliente sin documento (el de mostrador, al que
+no se le pidió cédula) **no tiene índice ciego y nunca lo tendrá**, porque `cifrarCampos` no
+inventa un hash sobre una cadena vacía. Sin ese filtro el contador nunca llega a 0 y parece
+que el barrido no terminó. Lo mismo vale para `customerEmailHash` y `customerIdNumberHash`
+cuando la columna está vacía. Comprobado en el ensayo del 1-dic-2026 contra Postgres local:
+3 clientes migrados, `restantes` 0 y, sin el filtro, `sin_hash` en 1 por la fila sin cédula.
+
+**Retirar la adopción del heredado** (`adoptarHeredadoSinHash`). Es un puente, no un accesorio
+permanente. Esta misma migración retira el índice de `customers.docNumber`, así que el `UPDATE …
+WHERE "docNumberHash" IS NULL AND "docNumber" = …` que corre al principio de cada reserva y de cada
+cliente sincronizado no tiene índice que lo acote: recorre `customers` entera, y abre una escritura
+en el camino caliente, para no escribir nada. Su trabajo lo hereda el backfill: mientras alguna fila
+siga sin índice ciego, la vía de arreglo es volver a correrlo.
+
+*Cuándo.* Cuando la comprobación previa dé 0 y siga dando 0 tras un ciclo completo de escrituras —al
+menos un barrido del ERP (`POST /api/sync/customers`) y unos días de reservas—. **`restantes: 0` del
+backfill no basta**: ese contador descuenta los choques de `customers_docNumberHash_key` (van en
+`conflictos`, aparte), así que puede haber filas con el hash en NULL y `restantes` en 0.
+
+*Comprobación previa* (solo lectura, sin datos personales; las dos tienen que dar 0):
+
+```sql
+SELECT count(*) AS clientes_sin_indice
+FROM customers
+WHERE "docNumber" <> '' AND "docNumberHash" IS NULL;
+
+SELECT count(*) AS clientes_con_documento_en_claro
+FROM customers
+WHERE "docNumber" <> '' AND "docNumber" NOT LIKE 'enc:v1:%';
+```
+
+Si el segundo no es 0, quedan filas que el backfill todavía ve como pendientes: se corre otra vez y
+se repite la comprobación. Si el primero no es 0 con el segundo en 0, es un duplicado que choca con
+la clave única: se fusiona a mano. En ninguno de los dos casos se retira la adopción.
+
+*Cómo.* Un PR aparte, sin migración y sin tocar `PII_KEY`, que:
+
+- quita `adoptarHeredadoSinHash(db, cleanDoc)` de `POST /api/reservations` y de
+  `POST /api/sync/customers`;
+- quita el `...(heredadosAdoptados > 0 ? { docNumber: cleanDoc } : {})` de los dos `upsert`/`update`:
+  existía solo para cifrar, en esa misma escritura, el documento en claro de la fila recién adoptada,
+  y sin adopción no queda ninguna;
+- borra `adoptarHeredadoSinHash` de `src/lib/server/pii.ts`, la emulación de `$executeRaw` de
+  `tests/helpers/fakePrisma.ts` y las pruebas `tests/pii.heredado.test.ts` y
+  `tests/sync.customers.heredado.test.ts`; el aviso ⚠️ del backfill pasa a leerse como historia;
+- se despliega como cualquier otro cambio. No hay prisa por hacerlo: el coste es un recorrido de más
+  por petición, no un fallo.
+
+*Después.* Si vuelve a aparecer un `docNumberHash` en NULL —una carga hecha por fuera de la
+aplicación, un import del ERP por SQL— el padrón se parte otra vez: la ruta no ve esa fila por hash
+y crea el duplicado. La reparación es correr el backfill, no reintroducir la adopción. El registro
+del corte anota la fecha y el SHA con el que se retiró.
+
+**Marcha atrás.** El DDL no se revierte con `prisma migrate resolve`. Antes del backfill un build
+anterior todavía lee las filas viejas en claro; después, revertir mostraría `enc:v1:…` en pantalla y
+volvería a escribir documentos sin hash, así que **se corrige hacia adelante**. `PII_KEY` no se rota
+por prolijidad: cambiarla deja ilegible todo lo cifrado (GCM no guarda la clave). Se guarda una copia
+en el gestor de secretos del comercio el mismo día que se crea, y el registro del corte anota la hora
+de la migración, `restantes: 0` en ambas tablas y el SHA desplegado.
+
+**Aviso — el bloque de `syncRevision` que devuelve `prisma migrate diff` es un falso positivo.**
+Prisma no modela secuencias: `reservation_sync_revision_seq` existe solo en el SQL de
+`20261128120000_sync_revision_cursor` y `schema.prisma` no puede declararla (`syncRevision` no lleva
+`@default`). Por eso `migrate diff` —y con él `migrate dev`— propone poner el default y borrar la
+secuencia:
+
+```sql
+ALTER TABLE "reservations" ALTER COLUMN "syncRevision" SET DEFAULT nextval('reservation_sync_revision_seq'), ...;
+DROP SEQUENCE "reservation_sync_revision_seq";
+```
+
+**No lo generes ni lo apliques.** `nextSyncRevision` (`src/lib/server/syncEvents.ts`) toma el número
+con `SELECT nextval('reservation_sync_revision_seq')` y la ruta de reservas nunca envía
+`syncRevision`; sin la secuencia los `INSERT` de reservas fallan y todo `bumpSyncRevision` responde
+**500** (webhook de Evertec, sonda, cobro y feed). El corte se aplica con `npx prisma migrate deploy`;
+si `migrate status` o `migrate diff` vuelven a señalar ese bloque, se ignora.
 
 ---
 

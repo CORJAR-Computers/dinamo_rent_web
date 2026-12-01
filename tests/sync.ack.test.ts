@@ -220,7 +220,10 @@ describe('POST /api/sync — ACK de CUSTOMER confirma el vínculo, no lo reasign
 		expect(state.logs).toHaveLength(1);
 		const log = state.logs[0].data as Obj;
 		expect(log).toMatchObject({ entity: 'CUSTOMER', entityId: 'cli_1', status: 'FAILED' });
-		expect(String(log.message)).toContain('1020304050');
+		// El mensaje identifica al cliente por su id interno, nunca por el documento:
+		// `SyncLog` es texto plano en la base y anularía el cifrado de `docNumber`.
+		expect(String(log.message)).toContain('cli_1');
+		expect(String(log.message)).not.toContain('1020304050');
 		// El mensaje nombra el id vigente y el que llegó: reconstruible sin la BD.
 		expect(String(log.message)).toContain('7');
 		expect(String(log.message)).toContain('9');

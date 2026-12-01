@@ -17,6 +17,7 @@ import { PICKUP_LOCATIONS, normalizePickupLocation } from '#lib/data/fleet.js';
 import { validateDocumentNumber, normalizeDocType } from '#lib/utils/documentValidation.js';
 import { checkRateLimit } from '#lib/server/rateLimit.js';
 import { validarImagenDataUrl } from '#lib/server/imageData.js';
+import { adoptarHeredadoSinHash, hashDocumento } from '#lib/server/pii.js';
 import {
   PUBLIC_RESERVATION_SELECT,
   PUBLIC_LOOKUP_RATE_LIMIT,
@@ -285,8 +286,17 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
     const cleanPhone = String(customerPhone).trim();
     const fullName = `${customerName.trim()} ${(customerLastname || '').trim()}`.trim();
 
+    // El documento se guarda cifrado (IV aleatorio), así que la identidad del
+    // cliente se resuelve por su índice ciego, que es la clave única real.
+    //
+    // Un cliente heredado (creado antes del cifrado) no tiene índice ciego: su
+    // `docNumberHash` está en NULL y el documento en claro. El upsert por hash no
+    // lo vería y crearía un duplicado, así que se le rellena el hash antes, con
+    // un UPDATE crudo que sí puede comparar el documento en claro.
+    const heredadosAdoptados = await adoptarHeredadoSinHash(db, cleanDoc);
+
     const customer = await db.customer.upsert({
-      where: { docNumber: cleanDoc },
+      where: { docNumberHash: hashDocumento(cleanDoc) },
       create: {
         docType: cleanDocType,
         docNumber: cleanDoc,
@@ -299,6 +309,10 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
         licenseExp: customerLicenseExp?.trim() || null,
       },
       update: {
+        // Al adoptar un heredado su documento sigue en claro: se reenvía para que
+        // la extensión lo cifre en la misma escritura. En un cliente ya cifrado
+        // no se toca el documento (sería reescribir el ciphertext en cada reserva).
+        ...(heredadosAdoptados > 0 ? { docNumber: cleanDoc } : {}),
         docType: cleanDocType,
         names: customerName.trim(),
         lastnames: (customerLastname || '').trim(),
@@ -407,12 +421,13 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
           entityId: reservation.id,
           action: 'CREATE',
           status: 'PENDING',
-          message: `Reserva web ${code} creada para ${customer.fullName} (${customer.docNumber})`,
+          // `sync_logs` se guarda en texto plano: el cliente se nombra por su id
+          // interno y la reserva por su código. El documento y el nombre viajan
+          // en la reserva y en el feed, no en el log, que anularía el cifrado.
+          message: `Reserva web ${code} creada para el cliente ${customer.id}`,
           payload: {
             code,
             customerId: customer.id,
-            customerDoc: customer.docNumber,
-            customerName: customer.fullName,
             vehicle: vehicle.name,
             totalAmount,
             pickupDate: start.toISOString(),

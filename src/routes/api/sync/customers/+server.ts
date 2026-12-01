@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
 import { verifySyncToken, isUserAdmin } from '#lib/server/adminAuth.js';
+import { adoptarHeredadoSinHash, hashDocumento } from '#lib/server/pii.js';
 
 /**
  * GET /api/sync/customers
@@ -67,14 +68,27 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
       const phone = String(c.celular || c.phone || '').trim();
       const desktopId = c.id ? Number(c.id) : (c.desktopId ? Number(c.desktopId) : undefined);
 
+      // El documento se guarda cifrado: la búsqueda va por el índice ciego.
+      //
+      // Un cliente heredado (creado antes del cifrado) guarda el documento en
+      // claro y `docNumberHash` en NULL, así que buscarlo solo por el hash no lo
+      // encontraba y esta ruta creaba un duplicado en cada sincronización, con
+      // el padrón del ERP partido en dos. Se le rellena el índice ciego antes,
+      // igual que en `POST /api/reservations`.
+      const heredadosAdoptados = await adoptarHeredadoSinHash(db, cleanDoc);
+
       const existing = await db.customer.findUnique({
-        where: { docNumber: cleanDoc },
+        where: { docNumberHash: hashDocumento(cleanDoc) },
       });
 
       if (existing) {
         await db.customer.update({
           where: { id: existing.id },
           data: {
+            // Al adoptar un heredado su documento sigue en claro: se reenvía
+            // para que la extensión lo cifre en esta misma escritura. En un
+            // cliente ya cifrado no se toca (el hash ya lo encontró).
+            ...(heredadosAdoptados > 0 ? { docNumber: cleanDoc } : {}),
             names: names || existing.names,
             lastnames: lastnames || existing.lastnames,
             fullName: fullName || existing.fullName,
