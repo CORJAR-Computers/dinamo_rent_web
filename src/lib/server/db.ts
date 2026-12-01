@@ -34,6 +34,9 @@ const clienteBase = globalForPrisma.prismaSinPii ?? createClient();
  * (`src/lib/server/pii.ts`), así que el resto de la aplicación sigue trabajando
  * con valores en claro. El tipo se declara como `PrismaClient` para no arrastrar
  * la firma extendida por todas las rutas; en tiempo de ejecución sí aplica.
+ *
+ * `$extends` reutiliza el motor y el adaptador del cliente base, así que `db` y
+ * `dbSinPii` comparten un único `pg.Pool`: extender no abre conexiones nuevas.
  */
 export const db =
   globalForPrisma.prisma ??
@@ -43,7 +46,11 @@ export const prisma = db;
 
 export const dbSinPii = clienteBase;
 
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = db;
-  globalForPrisma.prismaSinPii = clienteBase;
-}
+/**
+ * Un cliente por proceso, también en producción. La caché no es solo para HMR:
+ * si el módulo se evalúa dos veces en el mismo proceso (dos copias del bundle,
+ * por ejemplo), sin ella cada evaluación llamaría a `createClient()` y abriría
+ * otro `PrismaClient` con su adaptador y su pool.
+ */
+globalForPrisma.prisma = db;
+globalForPrisma.prismaSinPii = clienteBase;
