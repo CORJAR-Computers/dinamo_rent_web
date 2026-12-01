@@ -316,18 +316,18 @@ Si no está en pantalla o en un `requestId` verificable, no existe para el acta.
   llega por la URL de Notificación; no hay sondeo cada 10 minutos. Hasta el **1-dic-2026** eso no era cierto en Production: el `0 8 * * *` vivía solo en el `vercel.json` de la rama de trabajo y el programador de Vercel seguía en `*/10 * * * *`. Ya está desplegado (PR #40, merge `5186dd2`, servido por el deploy `kxy5h93hf`, que fue el que puso la programación; al 1-dic-2026 el alias de `www` y el host de los crons son `hlq3oc44l`; `vercel crons list` → `modified: []`, `undeployed: []`).
 - **Evidencia de esa programación y su corrida (`npm run evidencia:cron`).** Se lanza **después**
   de que el `vercel.json` diario esté desplegado —**lo está desde el 1-dic-2026** (PR #40, `5186dd2`, `kxy5h93hf`; al 1-dic-2026 el cron corre en `hlq3oc44l`) — y haya pasado al menos una corrida de las
-  08:00 UTC: el script (`scripts/evidencia-cron.mjs`, en `main` desde el PR #41, merge `4b00355`)
+  08:00 UTC: el script (`scripts/evidencia-cron.mjs`, en `main` desde el PR #41, merge `4b00355`; ventana acotada desde el PR #42, `d847514`)
   no dispara nada, solo documenta lo ocurrido, con la sesión de `vercel` ya autenticada
-  (no hace falta pegar el secreto). Ventana `--since 2026-12-01T15:45:00Z`, que
-  empieza justo después del último barrido de la recurrencia vieja (15:40:49 UTC del 1-dic) y, al
-  2-dic, contiene solo el de las 08:00. No se puede dar en horas relativas: a esa hora, `--since 24h`
-  arranca el 1-dic a las 08:00 y arrastra las 47 ejecuciones anteriores, así que sale `INCOMPLETA`.
+  (no hace falta pegar el secreto). Se lanza **sin `--since`**: el default son 24 h acotadas a
+  las 15:45 UTC del 1-dic, justo después del último barrido de la recurrencia vieja (15:40:49),
+  así que al 2-dic la ventana contiene solo el de las 08:00. Pasar un valor explícito más amplio
+  (`--since 24h`, `--since 48h`) reintroduce esa recurrencia y el informe sale `INCOMPLETA`.
   Escribe `docs/evidencias/EVIDENCIA_CRON_<fecha>.txt` con el listado de crons de Vercel y el
   registro de peticiones de la ruta.
 - **Primera captura válida: después del barrido del 2-dic-2026 a las 08:00 UTC** (03:00
   Colombia). La tomada el 1-dic salió `INCOMPLETA` —contaba las 99 ejecuciones de la recurrencia
   de 10 minutos— y se descartó en vez de versionarse; `docs/evidencias/` solo guarda evidencia
-  válida. Con el barrido del 2-dic, la ventana `--since 2026-12-01T15:45:00Z` contiene exactamente una petición
+  válida. Con el barrido del 2-dic, la ventana por defecto contiene exactamente una petición
   de `vercel-cron/1.0` con HTTP 200.
 - El informe sale **`INCOMPLETA`** (código 1) cuando: la programación registrada no es la de
   `vercel.json` (falta desplegar), los crons están deshabilitados, no hay ninguna petición con
