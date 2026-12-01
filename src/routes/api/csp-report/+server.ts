@@ -25,13 +25,12 @@ const LIMITE_CUERPO = 16 * 1024;
 const MAX_INFORMES_POR_PETICION = 10;
 const MAX_INFORMES_POR_MINUTO = 120;
 
+/** Los cinco campos que hacen falta para saber qué investigar. */
 type Informe = {
   directiva: string;
   bloqueado: string;
   documento: string;
   origen: string;
-  linea: number | null;
-  columna: number | null;
   muestra: string;
 };
 
@@ -56,11 +55,6 @@ function urlSegura(valor: unknown): string {
   }
 }
 
-function entero(valor: unknown): number | null {
-  const numero = Number(valor);
-  return Number.isInteger(numero) && numero >= 0 ? numero : null;
-}
-
 /**
  * Los navegadores antiguos mandan `kebab-case` (`blocked-uri`); el formato de
  * Reporting API manda `camelCase` (`blockedURL`) dentro de `body`.
@@ -77,11 +71,9 @@ function normalizar(crudo: unknown): Informe | null {
         c.violatedDirective,
       80,
     ),
-    bloqueado: urlSegura(c["blocked-uri"] ?? c.blockedURL ?? c.blockedUri),
-    documento: urlSegura(c["document-uri"] ?? c.documentURL ?? c.documentUri),
+    bloqueado: urlSegura(c["blocked-uri"] ?? c.blockedURL),
+    documento: urlSegura(c["document-uri"] ?? c.documentURL),
     origen: urlSegura(c["source-file"] ?? c.sourceFile),
-    linea: entero(c["line-number"] ?? c.lineNumber),
-    columna: entero(c["column-number"] ?? c.columnNumber),
     muestra: texto(c["script-sample"] ?? c.sample, 100),
   };
 
@@ -112,7 +104,8 @@ async function leerCuerpo(
   if (!request.body) return null;
 
   const lector = request.body.getReader();
-  const partes: Uint8Array[] = [];
+  const decodificador = new TextDecoder();
+  let cuerpo = "";
   let total = 0;
 
   try {
@@ -124,19 +117,13 @@ async function leerCuerpo(
         await lector.cancel();
         return null;
       }
-      partes.push(value);
+      cuerpo += decodificador.decode(value, { stream: true });
     }
   } catch {
     return null;
   }
 
-  const unido = new Uint8Array(total);
-  let posicion = 0;
-  for (const parte of partes) {
-    unido.set(parte, posicion);
-    posicion += parte.length;
-  }
-  return new TextDecoder().decode(unido);
+  return cuerpo + decodificador.decode();
 }
 
 /** Ventana de un minuto por instancia: frena el abuso sin tocar la base. */
