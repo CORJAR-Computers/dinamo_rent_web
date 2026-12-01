@@ -236,7 +236,7 @@ El esquema en `prisma/schema.prisma` (PostgreSQL en Neon) incluye:
 | `CRON_SECRET` | Creado el 27-nov-2026 (32 bytes aleatorios, cargado por stdin, tipo **Secret**, valor nunca impreso ni versionado). Sonda verificada por HTTP: **401** sin cabecera y **200** con `Authorization: Bearer …` → `{"ok":true,…}`. Evidencia en [`evidencias/SONDA_200_PRODUCCION_2026-11-27.txt`](evidencias/SONDA_200_PRODUCCION_2026-11-27.txt) |
 | Despliegue productivo | Redesplegado el 27-nov-2026 (`dpl_2PRM6ps31CJ4ViYzCVUJhjzMvYcz` → `dinamo-rent-a-ajl4et3bw-dinamo-corjar.vercel.app`), aliasado a `dinamorentacar.com` y `www` |
 
-> El dominio `dinamorent.com` es **otro dominio** (IPs de Google, NS de SiteGround) y no tiene relación con este proyecto. El sitio web del comercio se sirve hoy desde `dinamorentacar.co` (§6.2); `dinamorentacar.com` sigue siendo el dominio del correo. Los correos del proyecto usan `tecnologia@dinamorentacar.com` (remitente) y `reservas@dinamorentacar.com` (contacto y retorno de pago).
+> El dominio `dinamorent.com` es **otro dominio** (IPs de Google, NS de SiteGround) y no tiene relación con este proyecto. El sitio web del comercio se sirve hoy desde `dinamorentacar.co` (§6.2); `dinamorentacar.com` sigue siendo el dominio del correo. El correo a Evertec sale de `gerencia@dinamorentacar.com` (§6.4); `reservas@dinamorentacar.com` es el contacto y retorno de pago, y `tecnologia@dinamorentacar.com` el contacto técnico declarado en el documento de PlacetoPay, no el remitente.
 
 ### 6.2 Pendiente (bloquea el corte a producción)
 
