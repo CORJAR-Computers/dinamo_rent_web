@@ -84,7 +84,8 @@ y la confirmación de la URL de notificación.
   desde el PR #41, merge `4b00355`, y la ventana acotada entró con el PR #42, `d847514`;
   versionar el `.txt` resultante en `docs/evidencias/`). **No enviar con una captura
   `INCOMPLETA`**: la del 1-dic contaba las 99 ejecuciones de la recurrencia anterior y se descartó.
-- [ ] Sustituir el marcador `[COMPLETAR ANTES DE ENVIAR: nombre y apellido del firmante]`.
+- [x] Firmante definido: Gerson Corpas, Gerente de Dinamo Rent a Car, por Dinamo Rent a Car y el
+  Equipo Técnico de Corjar Computers Solutions (ya en el borrador).
 - [ ] Revisar que los datos del despliegue citados en el borrador sigan siendo los de `main`.
 - [ ] Enviarlo desde la cuenta del hilo con Evertec.
 
