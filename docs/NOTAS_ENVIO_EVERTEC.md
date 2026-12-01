@@ -52,7 +52,7 @@ validar en su último correo (la sonda con periodicidad `0 8 * * *`). **No se ha
 
 | Campo | Valor |
 |---|---|
-| Borrador | `docs/RESPUESTA_EVERTEC_EVIDENCIA_CRON.txt` — texto plano pegable, UTF-8, saltos LF, 78 líneas. No versionado (`.gitignore`: `docs/RESPUESTA_EVERTEC*.txt`) |
+| Borrador | `docs/RESPUESTA_EVERTEC_EVIDENCIA_CRON.txt` — texto plano pegable, UTF-8, saltos LF. No versionado (`.gitignore`: `docs/RESPUESTA_EVERTEC*.txt`) |
 | Destinatario | Julián Esteban Guerrero Guzmán — `Julian.GuerreroGuzman@evertecinc.com` |
 | Copia | Laura Calle Ávila — `Laura.Calle@evertecinc.com` |
 | Remitente | `tecnologia@dinamorentacar.com`, la cuenta del hilo abierto con Evertec |
