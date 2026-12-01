@@ -5,8 +5,7 @@ import { extensionPii } from "../../src/lib/server/pii.js";
  *
  * Vive aquí y no dentro de cada test porque lo usan dos: `pii.flow.test.ts`
  * (feed del ERP y creación de reservas) y `pii.backfill.test.ts` (migración de
- * datos). Antes cada archivo tenía el suyo y el segundo hubiera necesitado un
- * tercero.
+ * datos).
  *
  * Expone **dos vistas del mismo almacén**, como `db.ts`:
  *  - `fake`: el cliente extendido (`db`), que cifra al escribir, traduce el
@@ -16,8 +15,9 @@ import { extensionPii } from "../../src/lib/server/pii.js";
  *    pasar sus escrituras por la extensión, un documento ya cifrado se
  *    rehashearía y el índice ciego dejaría de coincidir.
  *
- * Lo único emulado es el motor y su `where`/`select`/`orderBy`. El filtro se
- * evalúa con lógica de tres valores: `NULL` no es comparable y una condición
+ * Solo emula las operaciones y los operadores que usan esos dos tests; lo demás
+ * falla con un error explícito en vez de dar un resultado inventado. El filtro
+ * se evalúa con lógica de tres valores: `NULL` no es comparable y una condición
  * sobre él no casa (como en Postgres), que es lo que hace visible un `where`
  * mal escrito.
  */
@@ -52,6 +52,7 @@ function distancia(valor: unknown, otro: unknown): number | null {
   return a - b;
 }
 
+/** Operadores que emiten la extensión de PII y el backfill, y solo esos. */
 function comparar(valor: unknown, filtro: unknown): boolean | null {
   if (filtro === null) return valor === null || valor === undefined;
   if (filtro instanceof Date) {
@@ -68,8 +69,6 @@ function comparar(valor: unknown, filtro: unknown): boolean | null {
     if (op === "not") {
       const interno = comparar(valor, argumento);
       parte = interno === null ? null : !interno;
-    } else if (op === "equals") {
-      parte = comparar(valor, argumento);
     } else if (op === "startsWith") {
       parte =
         valor === null || valor === undefined
@@ -80,23 +79,9 @@ function comparar(valor: unknown, filtro: unknown): boolean | null {
         valor === null || valor === undefined
           ? null
           : (argumento as unknown[]).includes(valor);
-    } else if (op === "notIn") {
-      parte =
-        valor === null || valor === undefined
-          ? null
-          : !(argumento as unknown[]).includes(valor);
-    } else if (op === "gt" || op === "gte" || op === "lt" || op === "lte") {
+    } else if (op === "gt") {
       const d = distancia(valor, argumento);
-      parte =
-        d === null
-          ? null
-          : op === "gt"
-            ? d > 0
-            : op === "gte"
-              ? d >= 0
-              : op === "lt"
-                ? d < 0
-                : d <= 0;
+      parte = d === null ? null : d > 0;
     } else {
       throw new Error(`[fake prisma] operador no soportado: ${op}`);
     }
@@ -133,11 +118,6 @@ function evaluar(fila: Fila, where: Where | null | undefined): boolean | null {
   return resultado;
 }
 
-/** ¿La fila cumple el `where`? (una fila que deja `NULL` no cumple). */
-export function coincide(fila: Fila, where: unknown): boolean {
-  return evaluar(fila, where as Where | undefined) === true;
-}
-
 /** Proyecta una fila según el `select` de Prisma (como haría la base). */
 function proyectar(fila: Fila, select: Fila | undefined): Fila {
   if (!select) return { ...fila };
@@ -149,18 +129,19 @@ function proyectar(fila: Fila, select: Fila | undefined): Fila {
   return salida;
 }
 
+/** Un solo campo: es lo único que piden el backfill y el feed. */
 function ordenar(filas: Fila[], orderBy: unknown): Fila[] {
-  const orden = Array.isArray(orderBy) ? orderBy : orderBy ? [orderBy] : [];
-  if (orden.length === 0) return filas;
+  if (!orderBy) return filas;
+  const criterio = orderBy as Fila;
+  const entradas = Object.entries(criterio);
+  if (entradas.length !== 1) {
+    throw new Error("[fake prisma] orderBy de un único campo");
+  }
 
+  const [campo, direccion] = entradas[0];
   return [...filas].sort((a, b) => {
-    for (const criterio of orden) {
-      for (const [campo, direccion] of Object.entries(criterio as Fila)) {
-        const d = distancia(a[campo], b[campo]) ?? 0;
-        if (d !== 0) return direccion === "desc" ? -d : d;
-      }
-    }
-    return 0;
+    const d = distancia(a[campo], b[campo]) ?? 0;
+    return direccion === "desc" ? -d : d;
   });
 }
 
@@ -171,10 +152,9 @@ export function crearPrismaFalso() {
   const store = { customers: [] as Fila[], reservations: [] as Fila[] };
   /** Escrituras por modelo: sirve para probar que `dryRun` no toca nada. */
   const escrituras = { customer: 0, reservation: 0 };
-  const syncLogs: Fila[] = [];
 
   function elegir(filas: Fila[], a: Fila): Fila[] {
-    const elegidas = filas.filter((fila) => coincide(fila, a.where));
+    const elegidas = filas.filter((fila) => evaluar(fila, a.where as Where) === true);
     const ordenadas = ordenar(elegidas, a.orderBy);
     return typeof a.take === "number" ? ordenadas.slice(0, a.take) : ordenadas;
   }
@@ -185,25 +165,28 @@ export function crearPrismaFalso() {
     );
   }
 
+  function actualizar(filas: Fila[], a: Fila): Fila {
+    const { id } = a.where as { id?: string };
+    const fila = filas.find((f) => f.id === id);
+    if (!fila) throw new Error(`[fake prisma] no existe ${id}`);
+    Object.assign(fila, a.data as Fila);
+    return { ...fila };
+  }
+
   const operaciones: { customer: Modelo; reservation: Modelo } = {
     customer: {
-      findUnique: async (a) => {
-        const fila = store.customers.find((c) => coincide(c, a.where));
-        return fila ? { ...fila } : null;
-      },
       findMany: async (a) => listar(store.customers, a),
       count: async (a) =>
-        store.customers.filter((c) => coincide(c, a.where)).length,
+        store.customers.filter((c) => evaluar(c, a.where as Where) === true)
+          .length,
       update: async (a) => {
-        const { id } = a.where as { id?: string };
-        const fila = store.customers.find((c) => c.id === id);
-        if (!fila) throw new Error(`[fake prisma] no existe ${id}`);
         escrituras.customer += 1;
-        Object.assign(fila, a.data as Fila);
-        return { ...fila };
+        return actualizar(store.customers, a);
       },
       upsert: async (a) => {
-        const existente = store.customers.find((c) => coincide(c, a.where));
+        const existente = store.customers.find(
+          (c) => evaluar(c, a.where as Where) === true,
+        );
         if (existente) {
           Object.assign(existente, a.update as Fila);
           return { ...existente };
@@ -239,14 +222,11 @@ export function crearPrismaFalso() {
         });
       },
       count: async (a) =>
-        store.reservations.filter((r) => coincide(r, a.where)).length,
+        store.reservations.filter((r) => evaluar(r, a.where as Where) === true)
+          .length,
       update: async (a) => {
-        const { id } = a.where as { id?: string };
-        const fila = store.reservations.find((r) => r.id === id);
-        if (!fila) throw new Error(`[fake prisma] no existe ${id}`);
         escrituras.reservation += 1;
-        Object.assign(fila, a.data as Fila);
-        return { ...fila };
+        return actualizar(store.reservations, a);
       },
     },
   };
@@ -269,35 +249,20 @@ export function crearPrismaFalso() {
   const crudo = {
     customer: operaciones.customer,
     reservation: operaciones.reservation,
-    syncLog: {
-      findFirst: async () => null,
-      create: async (args: Fila) => {
-        syncLogs.push(args.data as Fila);
-        return args;
-      },
-    },
-    async $transaction(fn: (tx: unknown) => Promise<unknown>) {
-      return fn(crudo);
-    },
   };
 
   const fake = {
     customer: extender("Customer", operaciones.customer),
     reservation: extender("Reservation", operaciones.reservation),
-    syncLog: crudo.syncLog,
-    async $transaction(fn: (tx: unknown) => Promise<unknown>) {
-      return fn(fake);
-    },
   };
 
   /** Deja el almacén como recién creado (para el `beforeEach`). */
   function limpiar(): void {
     store.customers.length = 0;
     store.reservations.length = 0;
-    syncLogs.length = 0;
     escrituras.customer = 0;
     escrituras.reservation = 0;
   }
 
-  return { fake, crudo, store, escrituras, syncLogs, limpiar };
+  return { fake, crudo, store, escrituras, limpiar };
 }
