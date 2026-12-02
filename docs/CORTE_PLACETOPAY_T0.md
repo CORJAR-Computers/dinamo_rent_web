@@ -255,7 +255,7 @@ upgrade sí, y sin tarjeta el procedimiento se detiene en el formulario.
    lectura del comando de §2.2 en **100 CU-horas** o en **5 GB** de red.
 2. **Subir de plan:** `console.neon.tech` con la cuenta dueña de la organización → *Billing* → *Upgrade
    plan* → **Launch** (no Scale) y confirmar. Neon reanuda el cómputo de inmediato.
-3. **Comprobar que despertó:** `curl -s -o /dev/null -w '%{http_code}\n' https://dinamorentacar.com.co/`
+3. **Comprobar que despertó:** `curl -s -o /dev/null -w '%{http_code}\n' https://www.dinamorentacar.co/`
    tiene que dar `200`, y §4.1 del humo tiene que pasar.
 4. **Anotar** la hora, el mes del incidente y la lectura de ambos medidores, para que el cierre del mes
    cuadre con la factura.
