@@ -1,6 +1,6 @@
 # Runbook — sesión de certificación Evertec / PlacetoPay
 
-> ⚠️ **Dominio actualizado (2026-11-28).** Este guion se ejecutó el 26-nov-2026 sobre `https://dinamorentacar.com` y el registro de esa corrida se conserva tal cual. Para repetir la sesión, sustituye el dominio por `https://www.dinamorentacar.co` (ver [`RUNBOOK_DNS_DINAMORENTACAR_CO.md`](RUNBOOK_DNS_DINAMORENTACAR_CO.md)). El correo del comercio sigue en `@dinamorentacar.com`.
+> ⚠️ **Dominio actualizado (2026-11-28).** Este guion se ejecutó el 26-nov-2026 sobre `https://dinamorentacar.com` y el registro de esa corrida se conserva tal cual. **Los comandos y URLs con `https://dinamorentacar.com` que aparecen más abajo (§1 y §4) son solo registro histórico: no deben copiarse.** El `.com` es hoy el dominio del correo y ya no sirve la aplicación; para repetir la sesión hay que usar `https://www.dinamorentacar.co` como host en cada comando (ver [`RUNBOOK_DNS_DINAMORENTACAR_CO.md`](RUNBOOK_DNS_DINAMORENTACAR_CO.md)). El apex `.co` responde `308` hacia `www`, así que las URLs de notificación y las pruebas se hacen contra `www`. El correo del comercio sigue en `@dinamorentacar.com` y no se migra: las direcciones de correo de este documento se quedan como están.
 
 Guion de la sesión en vivo con el analista de Evertec sobre el entorno desplegado
 (`https://dinamorentacar.com`, `P2P_ENV=test`, checkout en
