@@ -31,6 +31,7 @@ const THROTTLE_MS = 24 * 60 * 60 * 1000;
  */
 export async function clientesSinIndice(): Promise<number> {
 	return dbSinPii.customer.count({
+		// eslint-disable-next-line no-restricted-syntax -- filtro de migración: `not: ''` pregunta si la columna está vacía, no busca a nadie por su documento
 		where: { docNumber: { not: '' }, docNumberHash: null }
 	});
 }
