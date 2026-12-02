@@ -25,7 +25,9 @@ import {
  * (`docs/PLAN_CORTE_PRODUCCION.md`, §0.2) sobre una base desechable:
  *
  *  1. Aplica solo las migraciones anteriores a `20261130120000_pii_cifrado`, que
- *     es el estado de producción (9 aplicadas).
+ *     reproduce el estado previo al corte (9 aplicadas). Producción ya no está
+ *     ahí: desde el 1-dic-2026 tiene las 11 y desde el 2-dic el backfill dio
+ *     `restantes` 0, así que esto ensaya el corte, no lo describe.
  *  2. Siembra filas heredadas: documentos y correos en claro, sin hash, con una
  *     fila sin cédula y dos reservas.
  *  3. Aplica las migraciones pendientes sobre esas filas (`migrate deploy`), que
