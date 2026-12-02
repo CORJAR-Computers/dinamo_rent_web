@@ -1,0 +1,238 @@
+# Corte de PlacetoPay a producción — guion de T0
+
+> **Estado: preparado, no ejecutado (2-dic-2026).** Nada de este documento se ha corrido: no se ha
+> cambiado ninguna variable en Vercel ni se ha redesplegado. Es el anexo operativo de
+> [`PLAN_CORTE_PRODUCCION.md`](PLAN_CORTE_PRODUCCION.md) §4 para el día del corte; el porqué de cada
+> paso está allí y aquí solo va lo que se teclea.
+
+- **Proyecto:** `dinamo-corjar/dinamo-rent-a-car` (team `Dinamo-Corjar`), entorno **Production**.
+- **Dominio que atiende:** `https://www.dinamorentacar.co`.
+- **Objetivo:** que la web deje de hablar con `checkout-test.placetopay.com` y hable con
+  `checkout.placetopay.com` con las credenciales productivas.
+
+---
+
+## 1. Qué se toca y qué no
+
+| Variable | Estado hoy | Acción en T0 |
+|---|---|---|
+| `P2P_ENV` | `test` (Config) | **Sobrescribir** con `prod` (pasa a Secret) |
+| `P2P_LOGIN` | sandbox (Config) | **Sobrescribir** con el de producción (pasa a Secret) |
+| `P2P_TRAN_KEY` | sandbox (Secret) | **Sobrescribir** con el de producción |
+| `P2P_NOTIFICATION_URL` | presente | **No se toca**: el código no la lee |
+| `P2P_RETURN_URL` | presente | **No se toca**: el `returnUrl` se arma con el origen de la petición |
+| `ADMIN_PASSWORD` / `ADMIN_SECRET` | vigentes | **No se tocan** (no hace falta rotarlos: login verificado el 2-dic-2026) |
+
+Nada de esto requiere cambios de código: `P2P_ENV` es obligatoria con `NODE_ENV=production`, un valor
+desconocido falla cerrado y `P2P_LOGIN`/`P2P_TRAN_KEY` no tienen valor por defecto cuando el entorno es
+`prod`.
+
+**Fuera de alcance, a propósito:** Preview no se toca (comparte base y cobraría de verdad), y la URL de
+notificación se registra en el panel de PlacetoPay de producción, no en Vercel:
+
+```
+https://www.dinamorentacar.co/api/webhooks/placetopay
+```
+
+---
+
+## 2. Antes de tocar Vercel (T-1)
+
+- [ ] Credenciales productivas de Evertec recibidas: `P2P_LOGIN` y `P2P_TRAN_KEY`, en un archivo (no en
+      el chat, no en un issue, no en el repositorio).
+- [ ] Confirmación de que la cuenta de comercio está **habilitada en producción** y cuál es el **monto
+      mínimo** que acepta (se usa en el cobro de prueba, §5 del plan).
+- [ ] URL de notificación registrada en el panel de **producción** de PlacetoPay.
+- [ ] **Copia de las credenciales de sandbox actuales** en el gestor de secretos del comercio: si el
+      corte se aborta, revertir a `test` las necesita y `P2P_TRAN_KEY` es un Secret que Vercel no
+      devuelve. Se pueden sacar del panel de PlacetoPay en modo sandbox. Sin esta copia, el plan de
+      reversa de §6 del plan no es ejecutable.
+- [ ] Respaldo de Neon (punto de restauración o rama) y **hora exacta de T0** anotada: es la marca que
+      separa un token de sandbox de uno de producción, porque `payments` no guarda el entorno.
+- [ ] Ventana acordada, sin despliegues de código en las 24 h previas, y guion del mostrador listo.
+
+---
+
+## 3. Las tres variables (el corte)
+
+Los valores **nunca** van por el chat ni por `--value`: `--value` deja el secreto en el historial del
+shell y en la lista de procesos. Se pasan por **stdin** desde un archivo temporal, que se borra al
+final.
+
+### 3.1 Preparar el directorio temporal
+
+```bash
+cd "D:/Proyectos/Dinamo_Rent_a_Car WEB"
+umask 077
+TMP="$(mktemp -d)" || exit 1
+echo "temporal: $TMP"
+```
+
+`umask 077` deja el directorio y los archivos legibles solo por tu usuario.
+
+### 3.2 Escribir los tres valores
+
+`P2P_ENV` no es secreto (solo se marca como Secret por comodidad, para que la CLI no lo muestre):
+
+```bash
+printf 'prod' > "$TMP/P2P_ENV.txt"
+```
+
+Los otros dos salen del archivo que entregó Evertec, **sin** salto de línea ni retorno de carro al
+final (un `\n` pegado a la `P2P_TRAN_KEY` rompe la firma `auth` y el webhook respondería 401). Cambia
+`ENTRADA` por la ruta de ese archivo; se pide una línea por variable:
+
+```bash
+ENTRADA="/ruta/al/archivo/de/evertec.txt"   # no se imprime su contenido
+
+# una línea por credencial; ajusta si el archivo trae otra forma
+tr -d '\r\n' < "$ENTRADA" > "$TMP/P2P_LOGIN.txt"     # o: sed -n '1p'
+tr -d '\r\n' < "$ENTRADA" > "$TMP/P2P_TRAN_KEY.txt"  # o: sed -n '2p'
+```
+
+### 3.3 Comprobar que están bien, sin verlos
+
+Solo longitudes y terminaciones; nunca el valor:
+
+```bash
+for v in P2P_ENV P2P_LOGIN P2P_TRAN_KEY; do
+  printf '%-12s %s bytes\n' "$v" "$(wc -c < "$TMP/$v.txt")"
+done
+
+# debe imprimir "prod" y nada más
+cat "$TMP/P2P_ENV.txt"; echo
+
+# si alguno termina en salto de línea, este aviso aparece (no debe aparecer)
+for v in P2P_LOGIN P2P_TRAN_KEY; do
+  tail -c1 "$TMP/$v.txt" | od -An -c | grep -q '\\n' \
+    && echo "OJO: $v termina en salto de línea; recréalo con: tr -d '\\r\\n' < original > destino"
+done
+```
+
+Los largos esperados los conoces tú (login de comercio y llave transaccional); si un `wc -c` da `0`, el
+archivo de Evertec no se leyó como esperabas y no hay que seguir.
+
+### 3.4 Cargar las tres en Production
+
+```bash
+vercel env add P2P_ENV      --environment production --force --sensitive < "$TMP/P2P_ENV.txt"
+vercel env add P2P_LOGIN    --environment production --force --sensitive < "$TMP/P2P_LOGIN.txt"
+vercel env add P2P_TRAN_KEY --environment production --force --sensitive < "$TMP/P2P_TRAN_KEY.txt"
+```
+
+- `--environment production` fija el destino sin preguntar; `--force` sobrescribe el valor de sandbox;
+  `--sensitive` las guarda como Secret y **su valor deja de poder recuperarse desde Vercel**.
+- El orden entre las tres no importa mientras las tres queden antes del mismo redeploy: nada cambia en
+  el sitio hasta que se despliega.
+- Si la CLI se empeña en pedir el valor a mano, no lo pegues aquí: revisa que el redirect `<` apunte a
+  un archivo existente (`ls -l "$TMP"`, que no muestra contenido) y vuelve a lanzar el comando.
+
+### 3.5 Comprobar que quedaron, sin ver valores
+
+```bash
+vercel env ls --environment production | grep -E 'P2P_(ENV|LOGIN|TRAN_KEY)'
+```
+
+Deben aparecer las tres con tipo **Secret** y fecha de hoy. La CLI solo muestra nombre, tipo y
+antigüedad.
+
+### 3.6 Un solo redeploy
+
+Las variables se inyectan **por despliegue**: sin redeploy el sitio sigue con las de sandbox. Toma el
+despliegue de producción vigente y redespliégalo:
+
+```bash
+vercel list --environment production --status READY | head -5
+vercel redeploy https://<el-que-sirve-produccion>.vercel.app --environment production
+```
+
+Aquí empieza el corte efectivo. Anota el `dpl_…` resultante: es el build que hay que poder señalar si
+algo falla.
+
+### 3.7 Borrar el temporal
+
+```bash
+rm -f "$TMP"/P2P_*.txt && rmdir "$TMP"
+```
+
+---
+
+## 4. Humo de T0 (sin dinero, 5–10 minutos)
+
+Se hace **antes** de cualquier cobro real. Cada punto es una comprobación, no una impresión.
+
+**4.1 El sitio responde por el dominio del comercio**
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://www.dinamorentacar.co/
+```
+
+Esperado `200`.
+
+**4.2 El panel entra**
+
+Desde un navegador: `/admin` con la contraseña vigente → entra y deja la cookie `dinamo_admin_session`.
+(Un `503` aquí significaría `ADMIN_PASSWORD`/`ADMIN_SECRET` ausentes, que no es el caso: el login quedó
+verificado el 2-dic-2026.)
+
+**4.3 El checkout ya es el de producción**
+
+Con una reserva desechable, en `/admin/reservas` → icono del escudo → «Registrar tarjeta de garantía»
+(o «Actualizar medio de pago»). Al abrirse el checkout:
+
+- La barra del navegador muestra **`checkout.placetopay.com`**, **no** `checkout-test.placetopay.com`.
+  Es la prueba de que `P2P_ENV=prod` llegó al despliegue.
+- Ya **no** aparece el aviso «No habrá afectación monetaria» (texto del propio checkout).
+- Si en su lugar sale un error de configuración de la pasarela, es el *fail closed* esperado cuando
+  falta `P2P_ENV` o alguna de las dos credenciales: revisar §3.5 y redesplegar, sin tocar nada más.
+
+**4.4 El token queda guardado como activo**
+
+Al volver del checkout, en la fila de la reserva: «Tarjeta Garantía (activa)», `cardLast4` correcto,
+`tokenValidUntil` poblado y `SyncLog` con `[Token] Tarjeta de garantía actualizada para reserva …`.
+
+**4.5 La invalidación funciona en producción**
+
+En el modal, «Cancelar suscripción e invalidar token» → `200`, el estado pasa a cancelado y aparece
+`[Token] Suscripción cancelada y token invalidado…` en `SyncLog`. Esto prueba la revocación contra
+`checkout.placetopay.com` sin gastar un peso.
+
+**4.6 La sonda sigue autenticada**
+
+```bash
+set -a; . ./.env; set +a           # no imprime nada
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  -H "Authorization: Bearer $CRON_SECRET" \
+  https://www.dinamorentacar.co/api/cron/p2p-check-pending
+```
+
+Esperado `200` (sin cabecera debe dar `401`). Si la sonda registrara `EXPIRADO` en tokens que acabas de
+crear, para: el reloj o el host no son los de producción.
+
+**4.7 Nada de sandbox quedó vivo**
+
+Con el humo en verde, el siguiente paso ya es el cobro mínimo real (§5 del plan). El cobro, el reverso y
+la re-tokenización de la lista A son operativos y no forman parte de este humo.
+
+---
+
+## 5. Si el humo falla
+
+1. **No** repetir el cobro ni seguir adelante.
+2. Volver a `P2P_ENV=test` con las credenciales de sandbox guardadas en §2 (las tres juntas) y
+   redesplegar. Si la copia de `P2P_TRAN_KEY` no existe, no se puede revertir: por eso es un requisito
+   previo y no una recomendación.
+3. Anotar el `dpl_…`, el punto que falló y la hora. La web sigue en pie en sandbox: se pierde la
+   ventana, no el servicio.
+4. El límite de la reversa está en §6 del plan: los tokens creados en producción no existen en sandbox,
+   así que **no se revierte después de re-tokenizar** reservas.
+
+---
+
+## 6. Lo que este documento no hace
+
+- No ejecuta nada: ni variables, ni redeploy, ni cobros.
+- No imprime secretos, ni los pasa por el chat, ni los versiona; el temporal se borra en §3.7.
+- No rota `ADMIN_PASSWORD` ni `ADMIN_SECRET` (descartado el 2-dic-2026), ni `PII_KEY`, ni
+  `DESKTOP_SYNC_TOKEN`.
+- No toca Preview ni la base de datos.
