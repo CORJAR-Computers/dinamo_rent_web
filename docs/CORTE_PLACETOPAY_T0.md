@@ -50,6 +50,10 @@ https://www.dinamorentacar.co/api/webhooks/placetopay
       descargan con su valor real —4 y 32 bytes—, así que no hay que copiarlas antes: se recuperan de
       la propia CLI con el comando de más abajo. La llave se pide a Evertec o se toma del panel de
       PlacetoPay en modo sandbox. Sin esta copia, el plan de reversa de §6 del plan no es ejecutable.
+- [ ] **Consumo de CU-horas de Neon comprobado y con margen** (§2.2): el plan Free corta a las 100
+      CU-horas por proyecto y, al agotarlas, la base queda **suspendida hasta el 1.º del mes siguiente**
+      —no se despierta con la siguiente consulta, a diferencia del apagado por inactividad—, así que el
+      corte no puede caer ahí. Si no hay margen, se sube de plan **días antes**, no la misma mañana.
 - [ ] Respaldo de Neon creado **el mismo día del corte** y **hora exacta de T0** anotada: la hora es la
       marca que separa un token de sandbox de uno de producción, porque `payments` no guarda el entorno.
       La ventana de restauración y el procedimiento están en §2.1.
@@ -118,14 +122,73 @@ ventana de historial. Ningún criterio de aborto de §6 del plan necesita mirar 
 
 El costo de la alternativa, para que la decisión quede tomada con números: Launch es pago por uso
 —**$0,106 por CU-hora**, $0,35 por GB-mes de datos y $0,20 por GB-mes de historial— y, con el consumo
-medido (4,21 CU-horas en dos días, 33,3 MB de datos), sale del orden de **7 a 10 dólares al mes**.
+medido (§2.2: del orden de 4 CU-horas cada día y medio, 33,3 MB de datos), sale del orden de **7 a 10
+dólares al mes**.
 
 Se revisa solo por un motivo distinto del corte: el plan Free limita el cómputo a **100 CU-horas al mes
 por proyecto** y, al agotarlas, **suspende la base hasta el mes siguiente** (las conexiones fallan con
-`SQLSTATE 53000`, `pg_dump` incluido). A ~2,1 CU-horas por día vamos a ~63 al mes: hay margen, pero
-diciembre es temporada alta y el tráfico puede subir. Si se decide pagar por eso, Launch conviene al
-complemento «Increase your limits» de 10 dólares al mes: sale parecido o más barato y además deja la
-ventana de restauración en 7 días.
+`SQLSTATE 53000`, `pg_dump` incluido). Es un riesgo real —al 2-dic-2026 van **4,37 de 100** y el ritmo de
+estos días incluye las pruebas—, así que el consumo se comprueba antes de T0 con el procedimiento de
+§2.2. Si toca pagar, Launch conviene al complemento «Increase your limits» de 10 dólares al mes: sale
+parecido o más barato y además deja la ventana de restauración en 7 días.
+
+### 2.2 Consumo de CU-horas: comprobación previa y qué hacer si está cerca del tope
+
+El plan Free da **100 CU-horas por proyecto y mes calendario**. Al llegar al tope, Neon **suspende los
+cómputos de forma persistente** hasta el inicio del periodo siguiente: no se levantan con la siguiente
+conexión, y las conexiones fallan con `SQLSTATE 53000` (`pg_dump` incluido). Solo se reanudan subiendo de
+plan, que se hace en minutos pero no en segundos. Un corte que caiga ahí no es un corte abortado: es la
+web sin base.
+
+La consola **no muestra el consumo** en el plan Free: la tarjeta *Usage → View billing* del proyecto lleva
+a la página del plan, donde salen los límites (100 hrs de cómputo) pero no lo gastado. El número se lee
+de la API, con la misma clave de §2.1:
+
+```bash
+curl -sS "https://console.neon.tech/api/v2/projects/curly-dawn-30991154" \
+  -H "Authorization: Bearer $NEON_API_KEY" \
+| node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s).project;const cu=p.compute_time_seconds/3600;const d=(Date.now()-Date.parse(p.consumption_period_start))/864e5;console.log(`CU-horas ${cu.toFixed(2)} de 100 · periodo ${p.consumption_period_start.slice(0,10)} → ${p.consumption_period_end.slice(0,10)} · ${d.toFixed(1)} días · ritmo ${(cu/d).toFixed(1)} CU-horas/día → ~${(cu/d*30).toFixed(0)} al mes`);})'
+```
+
+`compute_time_seconds` son CU-segundos ponderados por el tamaño del cómputo: entre 3600 y eso es lo que
+descuenta del cupo. En el mismo JSON, `active_time_seconds` es tiempo de reloj con el cómputo despierto
+(a 0,25 CU, 100 CU-horas equivalen a ~400 h activas, que es el ritmo normal de este proyecto). Las cifras
+se refrescan cada 15 minutos y pueden tardar hasta una hora: no se comprueban justo después de una tanda
+de pruebas.
+
+Lectura del 2-dic-2026, con el periodo recién empezado: **4,37 de 100**, 1,2 días transcurridos, ritmo de
+3,7 CU-horas/día —inflado por las pruebas de tokenización y por las ramas con endpoint, así que el ritmo
+en reposo es menor—. La proyección que imprime el comando sirve para ver la tendencia, no como sentencia:
+lo que decide es el número consumido y el margen hasta el día del corte.
+
+Si no hay `$NEON_API_KEY` a mano, la misma lectura se hace desde la consola con la sesión abierta: abrir
+`console.neon.tech` en cualquier pestaña del proyecto, DevTools → Console y
+
+```js
+fetch("/api/v2/projects/curly-dawn-30991154", { credentials: "include" })
+  .then(r => r.json()).then(p => console.log((p.project.compute_time_seconds / 3600).toFixed(2)))
+```
+
+**Umbrales:**
+
+- **Menos de 40 CU-horas** y el corte es esta semana: margen de sobra, no se hace nada.
+- **Entre 40 y 70**, o un ritmo que proyecte más de 100 antes de T0: se resuelve **antes** de T0.
+- **Más de 70**: no se empieza el corte sin haber subido de plan.
+
+**Qué hacer si está cerca del tope, en este orden:**
+
+1. **Bajar el consumo primero (gratis):** cerrar el editor SQL y toda pestaña o tarea que consulte la
+   base en bucle —cualquier actividad reinicia los 5 minutos de *scale to zero*, y un sondeo la mantiene
+   despierta 24/7—, no dejar ramas con endpoint abiertas (cada rama con cómputo descuenta del mismo cupo
+   del proyecto) y hacer las pruebas en tandas cortas, borrando la rama al terminar.
+2. **Subir a Launch** (*Billing → Upgrade plan*): pago por uso (~$0,106/CU-hora; con el consumo medido,
+   del orden de 7 a 10 USD al mes), sin cambios de código ni de Vercel. Neon reanuda de inmediato el
+   cómputo suspendido al salir del Free, y de paso la ventana de restauración pasa a 7 días (§2.1).
+3. **O el complemento «Increase your limits»** (*Billing*, 10 USD/mes fijos): deja 250 CU-horas, 5 GB y
+   25 GB de red, sin cambiar de plan ni la ventana de 6 h. Sirve si el problema es solo el cupo.
+
+Si aun así el punto §4.1 del humo falla con `500` y la base no responde, el sospechoso es este y no
+PlacetoPay: se aborta el corte, se sube de plan y se reanuda cuando los cómputos estén arriba (§7).
 
 ---
 
