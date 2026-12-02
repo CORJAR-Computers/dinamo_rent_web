@@ -110,6 +110,23 @@ producción (`SELECT count(*) FROM reservations`). Al terminar, borrar la rama:
 corte, no uno descubierto al día siguiente. Si el corte se retrasa, la rama se crea **el mismo día**,
 no antes, y conviene anotar también la hora exacta de T0 (lo pide el checklist de arriba).
 
+**Decisión del 2-dic-2026: no se sube de plan antes del corte.** La ventana de 6 horas no hay que
+ampliarla, porque lo que protege el corte es la **rama creada el día de T0**, no la capacidad de viajar
+más atrás en el tiempo: una rama hija guarda el estado del momento en que se creó, no caduca
+(*Settings → Branch expiration* = «Never expires», que es el valor por defecto) y sobrevive a la
+ventana de historial. Ningún criterio de aborto de §6 del plan necesita mirar siete días atrás.
+
+El costo de la alternativa, para que la decisión quede tomada con números: Launch es pago por uso
+—**$0,106 por CU-hora**, $0,35 por GB-mes de datos y $0,20 por GB-mes de historial— y, con el consumo
+medido (4,21 CU-horas en dos días, 33,3 MB de datos), sale del orden de **7 a 10 dólares al mes**.
+
+Se revisa solo por un motivo distinto del corte: el plan Free limita el cómputo a **100 CU-horas al mes
+por proyecto** y, al agotarlas, **suspende la base hasta el mes siguiente** (las conexiones fallan con
+`SQLSTATE 53000`, `pg_dump` incluido). A ~2,1 CU-horas por día vamos a ~63 al mes: hay margen, pero
+diciembre es temporada alta y el tráfico puede subir. Si se decide pagar por eso, Launch conviene al
+complemento «Increase your limits» de 10 dólares al mes: sale parecido o más barato y además deja la
+ventana de restauración en 7 días.
+
 ---
 
 ## 3. Las tres variables (el corte)

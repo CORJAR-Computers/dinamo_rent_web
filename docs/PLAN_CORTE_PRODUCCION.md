@@ -432,6 +432,12 @@ detectado el mismo día del corte —incluido el caso de restaurar una fila borr
 fallo descubierto al día siguiente, que se corrige hacia adelante. Subir de plan amplía la ventana
 (Launch 7 días, Scale 30 días) y es lo único que la cambia.
 
+**Decisión (2-dic-2026): no se sube de plan para el corte.** El respaldo que importa es la rama del
+día de T0, que no caduca y guarda el estado del momento en que se creó; ningún criterio de aborto
+necesita mirar siete días atrás. El costo del cambio (~7 a 10 dólares al mes de uso medido) y el único
+motivo que lo justificaría —el tope de 100 CU-horas al mes del plan Free, que suspende la base hasta
+el mes siguiente— están en [`CORTE_PLACETOPAY_T0.md`](CORTE_PLACETOPAY_T0.md) §2.1.
+
 **Después de re-tokenizar:** no se vuelve atrás; un segundo corte duplicaría el trabajo. Cualquier
 fallo posterior se corrige hacia adelante.
 
