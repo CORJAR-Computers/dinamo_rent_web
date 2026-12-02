@@ -147,7 +147,7 @@ de la API, con la misma clave de §2.1:
 ```bash
 curl -sS "https://console.neon.tech/api/v2/projects/curly-dawn-30991154" \
   -H "Authorization: Bearer $NEON_API_KEY" \
-| node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s).project;const cu=p.compute_time_seconds/3600;const d=(Date.now()-Date.parse(p.consumption_period_start))/864e5;console.log(`CU-horas ${cu.toFixed(2)} de 100 · periodo ${p.consumption_period_start.slice(0,10)} → ${p.consumption_period_end.slice(0,10)} · ${d.toFixed(1)} días · ritmo ${(cu/d).toFixed(1)} CU-horas/día → ~${(cu/d*30).toFixed(0)} al mes`);})'
+| node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s).project;const t0=Date.parse(p.consumption_period_start);const t1=Date.parse(p.consumption_period_end);const el=(Date.now()-t0)/(t1-t0)*100;const cu=p.compute_time_seconds/3600;const dias=(Date.now()-t0)/864e5;const red=p.data_transfer_bytes/1024**3;console.log(`CU-horas ${cu.toFixed(2)} de 100 · red ${(red*1024).toFixed(2)} MiB de 5 GB (${(red/5*100).toFixed(2)} %) · periodo ${p.consumption_period_start.slice(0,10)} → ${p.consumption_period_end.slice(0,10)} (${el.toFixed(0)} % transcurrido) · ritmo ${(cu/dias).toFixed(1)} CU-horas/día → ~${(cu/dias*30).toFixed(0)} al mes`);})'
 ```
 
 `compute_time_seconds` son CU-segundos ponderados por el tamaño del cómputo: entre 3600 y eso es lo que
@@ -156,17 +156,38 @@ descuenta del cupo. En el mismo JSON, `active_time_seconds` es tiempo de reloj c
 se refrescan cada 15 minutos y pueden tardar hasta una hora: no se comprueban justo después de una tanda
 de pruebas.
 
+En el mismo JSON viaja el **segundo techo**, que suspende el cómputo igual que las CU-horas:
+**`data_transfer_bytes`**, la transferencia de red pública acumulada del periodo. En el plan Free son
+**5 GB por proyecto y mes calendario** —el mismo periodo que el del cómputo—, y cuenta lo que **sale** de
+la base hacia Vercel y hacia el ERP (resultados de consultas), no lo que entra. El comando de arriba ya
+lo imprime junto al porcentaje del periodo transcurrido, que es lo que se compara: un 60 % de red con un
+15 % del periodo recorrido es una fuga, aunque el número absoluto parezca pequeño. Los endpoints de
+métricas de consumo (`/consumption_history/...`) **no responden en Free** —devuelven 403 «incluido en
+Scale»—, así que este campo del proyecto es la única vía por API para leerlo. En Launch el límite pasa a
+500 GB incluidos, así que solo importa mientras se siga en Free.
+
 Lectura del 2-dic-2026, con el periodo recién empezado: **4,37 de 100**, 1,2 días transcurridos, ritmo de
 3,7 CU-horas/día —inflado por las pruebas de tokenización y por las ramas con endpoint, así que el ritmo
 en reposo es menor—. La proyección que imprime el comando sirve para ver la tendencia, no como sentencia:
 lo que decide es el número consumido y el margen hasta el día del corte.
+
+La red, en la misma lectura: **3,85 MiB de 5 GB (0,08 %)** con el **4 % del periodo** transcurrido, es
+decir ~98 MiB al mes y un margen de más de 50 veces. Es el medidor que **no se mueve con el sondeo**
+—lo que el poller gasta es cómputo, no bytes— sino con el tráfico: en esas mismas 29 h se consumieron
+4,42 CU-horas, o sea ~1,4 CU-horas por cada MiB transferido. Por eso el cupo de cómputo es el que se
+agota y la red solo sirve de aviso temprano de un bucle.
 
 Si no hay `$NEON_API_KEY` a mano, la misma lectura se hace desde la consola con la sesión abierta: abrir
 `console.neon.tech` en cualquier pestaña del proyecto, DevTools → Console y
 
 ```js
 fetch("/api/v2/projects/curly-dawn-30991154", { credentials: "include" })
-  .then(r => r.json()).then(p => console.log((p.project.compute_time_seconds / 3600).toFixed(2)))
+  .then(r => r.json()).then(({ project: p }) => {
+    const t0 = Date.parse(p.consumption_period_start), t1 = Date.parse(p.consumption_period_end);
+    const red = p.data_transfer_bytes / 1024 ** 3;
+    console.log(`CU-horas ${(p.compute_time_seconds / 3600).toFixed(2)} · red ${red.toFixed(2)} GB`,
+      `(${(red / 5 * 100).toFixed(2)} %) · ${((Date.now() - t0) / (t1 - t0) * 100).toFixed(0)} % del periodo`);
+  })
 ```
 
 **Umbrales:**
@@ -175,12 +196,21 @@ fetch("/api/v2/projects/curly-dawn-30991154", { credentials: "include" })
 - **Entre 40 y 70**, o un ritmo que proyecte más de 100 antes de T0: se resuelve **antes** de T0.
 - **Más de 70**: no se empieza el corte sin haber subido de plan.
 
+La red se mide como porcentaje del cupo, contra el periodo de `consumption_period_start` →
+`consumption_period_end`:
+
+- **Menos del 50 %** (2,5 GB): no se hace nada.
+- **Entre el 50 % y el 80 %** (2,5 a 4 GB): aviso; se busca qué está moviendo esa red antes de T0.
+- **Más del 80 %** (4 GB): no se empieza el corte sin haber subido de plan, igual que con las CU-horas.
+
 **Qué hacer si está cerca del tope, en este orden:**
 
 1. **Bajar el consumo primero (gratis):** cerrar el editor SQL y toda pestaña o tarea que consulte la
    base en bucle —cualquier actividad reinicia los 5 minutos de *scale to zero*, y un sondeo la mantiene
    despierta 24/7—, no dejar ramas con endpoint abiertas (cada rama con cómputo descuenta del mismo cupo
-   del proyecto) y hacer las pruebas en tandas cortas, borrando la rama al terminar.
+   del proyecto) y hacer las pruebas en tandas cortas, borrando la rama al terminar. Si el alto es el
+   medidor de red y no el de cómputo, el sondeo no es el culpable: hay un bucle, un reintento sin espera
+   o una consulta que devuelve filas de más, y se corrige eso en vez de esperar al cambio de mes.
 2. **Subir a Launch** (*Billing → Upgrade plan*): pago por uso (~$0,106/CU-hora; con el consumo medido,
    del orden de 7 a 10 USD al mes), sin cambios de código ni de Vercel. Neon reanuda de inmediato el
    cómputo suspendido al salir del Free, y de paso la ventana de restauración pasa a 7 días (§2.1).
