@@ -269,7 +269,47 @@ El cobro, el reverso y la re-tokenización de la lista A son operativos y no for
 
 ---
 
-## 5. Si el humo falla
+## 5. Reservas A sin respuesta del cliente
+
+La re-tokenización exige que el cliente vuelva a introducir su tarjeta: no se puede hacer por él, y un
+token de sandbox no tiene equivalente en producción. Cuando el cliente no responde, la reserva no queda
+«en cola»: queda sin garantía, y eso se decide con esta regla y no sobre la marcha en el mostrador.
+
+**5.1 Contacto, con registro.** Dos intentos el primer día (llamada y WhatsApp al número de la reserva) y
+uno más al día siguiente. Cada intento se anota en la reserva —campo `notes`, con fecha y hora— y sin ese
+registro la reserva no cuenta como «cliente no responde».
+
+**5.2 Plazo según la fecha de entrega.**
+
+- Pickup a **más de 48 h**: se reintenta cada 24 h hasta 48 h antes de la entrega.
+- Pickup a **48 h o menos**: se pasa directamente a 5.3, sin más espera.
+
+**5.3 Tarjeta en el mostrador.** Si el cliente no respondió, el mostrador registra la tarjeta en el momento
+de la entrega con el mismo modal del panel («Registrar tarjeta de garantía» o «Actualizar medio de pago»,
+§4.3), con el cliente delante y en la misma sesión de navegador (§4.4). La reserva se marca en `notes` como
+`SIN GARANTÍA — corte P2P` mientras siga sin tarjeta. **No se entrega sin tarjeta** salvo autorización
+expresa de gerencia, anotada en la misma reserva con quién la dio y cuándo.
+
+**5.4 Lo que no se hace.**
+
+- No se re-tokeniza después del pickup: la sesión de tokenización deja de tener sentido cuando el vehículo
+  ya salió.
+- No se da por buena una tarjeta capturada por teléfono, WhatsApp o correo: sin pasar por el checkout no
+  hay token y no hay nada que validar.
+- No se revierte el corte por estas reservas: el límite de la reversa está en §6 del plan, y las reservas A
+  ya re-tokenizadas no vuelven atrás.
+
+**5.5 Cierre del día.** Al final de T0 se cuentan las reservas A en tres columnas —re-tokenizadas,
+pendientes con pickup futuro y entregadas sin garantía— y ese conteo, con la hora, es lo que se registra
+en el acta junto al SHA desplegado y la hora de T0.
+
+> La regla asume que entregar sin garantía es una **decisión comercial** y no técnica. Si el comercio
+> prefiere no entregar nunca sin tarjeta, 5.3 cambia a «se reprograma la entrega hasta que el cliente
+> registre la tarjeta»; conviene decidirlo antes del corte, no con el cliente esperando en el mostrador.
+
+---
+
+## 6. Si el humo falla
 
 1. **No** repetir el cobro ni seguir adelante.
 2. Volver a `P2P_ENV=test` con las credenciales de sandbox (las tres juntas) y redesplegar.
@@ -283,7 +323,7 @@ El cobro, el reverso y la re-tokenización de la lista A son operativos y no for
 
 ---
 
-## 6. Lo que este documento no hace
+## 7. Lo que este documento no hace
 
 - No ejecuta nada: ni variables, ni redeploy, ni cobros.
 - No imprime secretos, ni los pasa por el chat, ni los versiona; el temporal se borra en §3.7.
