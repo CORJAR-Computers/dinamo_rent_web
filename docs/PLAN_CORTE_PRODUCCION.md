@@ -218,6 +218,25 @@ aplicación, un import del ERP por SQL— el padrón se parte otra vez: la ruta 
 y crea el duplicado. La reparación es correr el backfill, no reintroducir la adopción. El registro
 del corte anota la fecha y el SHA con el que se retiró.
 
+*Guardas.* Desde el backfill hay dos mecanismos en `main` que avisan si vuelve a aparecer una fila
+sin índice ciego, y ninguno es la adopción:
+
+- **En `npm run lint`.** Dos reglas `no-restricted-syntax` de `eslint.config.js` hacen fallar el lint
+  —paso previo del check «svelte-check + guardia de contacto»— si una consulta usa
+  `where: { docNumber }` o construye `where.docNumber = …`. La única excepción es el filtro de
+  migración `docNumber: { not: '' }` de `src/lib/server/padron.ts`, que lleva su
+  `eslint-disable-next-line` con la razón al lado. No ve claves computadas ni un `where` que se arme
+  en una variable; para eso está lo siguiente.
+- **Cada día, en el cron.** `vigilarPadron()` (`src/lib/server/padron.ts`) corre dentro de
+  `GET /api/cron/sync-feed-health` (`0 7 * * *`) y cuenta los clientes con documento y
+  `docNumberHash` en `NULL`. Si hay alguno, deja una fila `SYSTEM / PADRON_CLIENTES` con estado
+  `FAILED` en `SyncLog` —lo que ya lista el panel de `/api/sync`— y devuelve el conteo en el campo
+  `padron` de la respuesta. No cambia el código HTTP: un padrón a medias no es una caída del feed.
+- **Si aparece uno:** correr el backfill hasta `restantes` 0 y repetir las consultas de
+  «Comprobación previa». Si el hash sigue en `NULL` con el documento ya cifrado, es un duplicado que
+  choca con `customers_docNumberHash_key` y se fusiona a mano. No se reintroduce la adopción ni se
+  arregla con un `UPDATE` escrito a mano.
+
 **Marcha atrás.** El DDL no se revierte con `prisma migrate resolve`. Antes del backfill un build
 anterior todavía lee las filas viejas en claro; después, revertir mostraría `enc:v1:…` en pantalla y
 volvería a escribir documentos sin hash, así que **se corrige hacia adelante**. `PII_KEY` no se rota
