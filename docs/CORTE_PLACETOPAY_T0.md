@@ -43,13 +43,28 @@ https://www.dinamorentacar.co/api/webhooks/placetopay
 - [ ] Confirmación de que la cuenta de comercio está **habilitada en producción** y cuál es el **monto
       mínimo** que acepta (se usa en el cobro de prueba, §5 del plan).
 - [ ] URL de notificación registrada en el panel de **producción** de PlacetoPay.
-- [ ] **Copia de las credenciales de sandbox actuales** en el gestor de secretos del comercio: si el
-      corte se aborta, revertir a `test` las necesita y `P2P_TRAN_KEY` es un Secret que Vercel no
-      devuelve. Se pueden sacar del panel de PlacetoPay en modo sandbox. Sin esta copia, el plan de
-      reversa de §6 del plan no es ejecutable.
+- [ ] **Copia de la `P2P_TRAN_KEY` de sandbox** en el gestor de secretos del comercio: si el corte se
+      aborta, revertir a `test` la necesita. Es la **única** de las tres que Vercel no devuelve
+      (comprobado el 2-dic-2026 con `vercel env pull --environment=production`: salen ocho
+      `[SENSITIVE]` de 11 bytes y `P2P_TRAN_KEY` es una de ellas). `P2P_ENV` y `P2P_LOGIN` sí se
+      descargan con su valor real —4 y 32 bytes—, así que no hay que copiarlas antes: se recuperan de
+      la propia CLI con el comando de más abajo. La llave se pide a Evertec o se toma del panel de
+      PlacetoPay en modo sandbox. Sin esta copia, el plan de reversa de §6 del plan no es ejecutable.
 - [ ] Respaldo de Neon (punto de restauración o rama) y **hora exacta de T0** anotada: es la marca que
       separa un token de sandbox de uno de producción, porque `payments` no guarda el entorno.
 - [ ] Ventana acordada, sin despliegues de código en las 24 h previas, y guion del mostrador listo.
+
+Para recuperar los valores de sandbox que sí son legibles, sin imprimirlos:
+
+```bash
+TMP="$(mktemp -d)"
+vercel env pull --environment=production "$TMP/env.production" --yes
+awk -F= '/^P2P_(ENV|LOGIN)=/ { v=$0; sub(/^[^=]*=/,"",v); gsub(/"/,"",v); printf "%-12s %s bytes\n", $1, length(v) }' "$TMP/env.production"
+rm -rf "$TMP"
+```
+
+Solo aparece cada nombre con el largo de su valor. Un `[SENSITIVE]` de 11 bytes significa que ese
+Secret no se puede recuperar desde Vercel.
 
 ---
 
@@ -219,9 +234,10 @@ la re-tokenización de la lista A son operativos y no forman parte de este humo.
 ## 5. Si el humo falla
 
 1. **No** repetir el cobro ni seguir adelante.
-2. Volver a `P2P_ENV=test` con las credenciales de sandbox guardadas en §2 (las tres juntas) y
-   redesplegar. Si la copia de `P2P_TRAN_KEY` no existe, no se puede revertir: por eso es un requisito
-   previo y no una recomendación.
+2. Volver a `P2P_ENV=test` con las credenciales de sandbox (las tres juntas) y redesplegar.
+   `P2P_ENV` y `P2P_LOGIN` se recuperan de la CLI con el comando de §2; `P2P_TRAN_KEY` solo existe si
+   la copiaste antes, porque Vercel no la devuelve: por eso es un requisito previo y no una
+   recomendación.
 3. Anotar el `dpl_…`, el punto que falló y la hora. La web sigue en pie en sandbox: se pierde la
    ventana, no el servicio.
 4. El límite de la reversa está en §6 del plan: los tokens creados en producción no existen en sandbox,
