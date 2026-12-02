@@ -63,9 +63,9 @@ validar en su último correo (la sonda con periodicidad `0 8 * * *`). **No se ha
 | Borrador | `docs/RESPUESTA_EVERTEC_EVIDENCIA_CRON.txt` — texto plano pegable, UTF-8, saltos LF. No versionado (`.gitignore`: `docs/RESPUESTA_EVERTEC*.txt`) |
 | Destinatario | Julián Esteban Guerrero Guzmán — `Julian.GuerreroGuzman@evertecinc.com` |
 | Copia | Laura Calle Ávila — `Laura.Calle@evertecinc.com` |
-| Remitente | `gerencia@dinamorentacar.com`, la cuenta del hilo abierto con Evertec (§6.4 del handoff) |
+| Remitente | `gerencia@dinamorentacar.com`, la cuenta del hilo abierto con Evertec (§6.4 del handoff). **Confirmado de nuevo:** el dominio `.com` no se retira, así que las respuestas del hilo siguen llegando a esa cuenta y no hay que cambiar de remitente |
 | Asunto | Certificación PlacetoPay — programación diaria de la sonda desplegada y evidencia del barrido |
-| Adjunto | `docs/evidencias/EVIDENCIA_CRON_2026-12-02.txt` — **todavía no existe** |
+| Adjunto | `docs/evidencias/EVIDENCIA_CRON_2026-12-02.txt` — **capturado el 2-dic-2026 a las 13:46 UTC; pendiente de adjuntar y versionar** |
 
 **Qué afirma:** que el `0 8 * * *` ya está desplegado en Production (PR #40, `ca7b47d`,
 merge `5186dd2`; lo sirvió primero el deployment `kxy5h93hf` y hoy el cron corre sobre el de
@@ -78,12 +78,19 @@ y la confirmación de la URL de notificación.
 
 **Antes de enviar:**
 
-- [ ] Captura del barrido del **2-dic-2026 a las 08:00 UTC** con línea `Estado: COMPLETA`
+- [x] Captura del barrido del **2-dic-2026 a las 08:00 UTC** con línea `Estado: COMPLETA`
   (`npm run evidencia:cron`, **sin `--since`**: el default son 24 h acotadas a las 15:45 UTC del
   1-dic, justo después del último barrido de la recurrencia vieja; el script está en `main`
   desde el PR #41, merge `4b00355`, y la ventana acotada entró con el PR #42, `d847514`;
   versionar el `.txt` resultante en `docs/evidencias/`). **No enviar con una captura
   `INCOMPLETA`**: la del 1-dic contaba las 99 ejecuciones de la recurrencia anterior y se descartó.
+  **Capturada el 2-dic-2026 a las 13:46 UTC con `Estado: COMPLETA`:** ventana 1-dic 15:45 →
+  2-dic 13:46 UTC, una sola ejecución del programador (`vercel-cron/1.0`), 2-dic 08:00:18 UTC,
+  HTTP 200, `requestId zfplh-1796198418076-5d3b89619445`, servida por el deployment
+  `dpl_EdSpxu8LzzW17Kn6kifbTxSEyWDm` en `dinamo-rent-a-95k4tko3v-dinamo-corjar.vercel.app`
+  (el alias de producción de ese momento; el `.txt` ya trae ese host, no `hlq3oc44l`).
+  Las tres peticiones manuales con 401 (`curl` y `node`) que aparecen en el registro son las
+  comprobaciones de que la ruta cierra sin bearer, y así se explican en el borrador.
 - [x] Firmante definido: Gerson Corpas, Gerente de Dinamo Rent a Car, por Dinamo Rent a Car y el
   Equipo Técnico de Corjar Computers Solutions (ya en el borrador).
 - [ ] Revisar que los datos del despliegue citados en el borrador sigan siendo los de `main`.

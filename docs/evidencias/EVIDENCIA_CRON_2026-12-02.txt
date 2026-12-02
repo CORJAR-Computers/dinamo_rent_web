@@ -1,0 +1,57 @@
+Evidencia — Cron P2P (/api/cron/p2p-check-pending) en Vercel
+============================================================================
+
+Captura        : 2026-12-02T13:46:47.883Z
+Proyecto       : dinamo-rent-a-car (team_950GOR9naRz9SNK50lfCit2c)
+Entorno        : production
+Ruta           : /api/cron/p2p-check-pending
+Ventana        : --since 2026-12-01T15:45:00.000Z (acotada al corte del 1-dic-2026)
+Rango real     : 2026-12-01T15:45:00.000Z → 2026-12-02T13:46:41.000Z
+Autorización   : sesión de `vercel login` o VERCEL_TOKEN (valor no incluido)
+
+--- 1) Programación registrada en Vercel ---
+$ vercel crons list --json
+
+{
+  "crons": [
+    {
+      "path": "/api/cron/p2p-check-pending",
+      "schedule": "0 8 * * *",
+      "host": "dinamo-rent-a-95k4tko3v-dinamo-corjar.vercel.app"
+    },
+    {
+      "path": "/api/cron/sync-feed-health",
+      "schedule": "0 7 * * *",
+      "host": "dinamo-rent-a-95k4tko3v-dinamo-corjar.vercel.app"
+    }
+  ],
+  "undeployed": [],
+  "modified": [],
+  "enabled": true
+}
+
+Programación en vercel.json (repo) : 0 8 * * *
+Programación en Vercel             : 0 8 * * *
+Coinciden                          : sí
+Crons habilitados en el proyecto   : sí
+
+--- 2) Invocaciones del cron en la ventana (log de ejecución) ---
+$ vercel logs requests --query requestPath:/api/cron/p2p-check-pending --since 2026-12-01T15:45:00.000Z --environment production --limit 100 --json
+
+{"type":"request","data":{"timestamp":"2026-12-02T08:00:18.076Z","projectId":"prj_hoVe6pt2KAMlylXpJKeA87O0yJfu","requestId":"zfplh-1796198418076-5d3b89619445","deploymentId":"dpl_EdSpxu8LzzW17Kn6kifbTxSEyWDm","environment":"production","requestHostname":"dinamo-rent-a-95k4tko3v-dinamo-corjar.vercel.app","requestPath":"/api/cron/p2p-check-pending","requestMethod":"GET","httpStatus":200,"route":"/api/cron/p2p-check-pending","pathType":"streaming_func","cacheResult":"BYPASS","edgeNetworkRegion":"iad1","service":"/api/cron/p2p-check-pending","clientIpCountry":"US","clientUserAgent":"vercel-cron/1.0","wafAction":"allow"}}
+{"type":"request","data":{"timestamp":"2026-12-02T03:19:29.681Z","projectId":"prj_hoVe6pt2KAMlylXpJKeA87O0yJfu","requestId":"qslz8-1796181569681-abc17fb95401","deploymentId":"dpl_BRLsCuCn3nZuhK2BYJaYaNzAisse","environment":"production","requestHostname":"www.dinamorentacar.co","requestPath":"/api/cron/p2p-check-pending","requestMethod":"GET","httpStatus":200,"route":"/api/cron/p2p-check-pending","pathType":"streaming_func","cacheResult":"BYPASS","edgeNetworkRegion":"iad1","service":"/api/cron/p2p-check-pending","clientIpCountry":"CO","clientUserAgent":"node","wafAction":"allow"}}
+{"type":"request","data":{"timestamp":"2026-12-02T03:18:47.718Z","projectId":"prj_hoVe6pt2KAMlylXpJKeA87O0yJfu","requestId":"qfbjp-1796181527718-95cb238f07d7","deploymentId":"dpl_BRLsCuCn3nZuhK2BYJaYaNzAisse","environment":"production","requestHostname":"www.dinamorentacar.co","requestPath":"/api/cron/p2p-check-pending","requestMethod":"GET","httpStatus":200,"route":"/api/cron/p2p-check-pending","pathType":"streaming_func","cacheResult":"MISS","edgeNetworkRegion":"iad1","service":"/api/cron/p2p-check-pending","clientIpCountry":"CO","clientUserAgent":"node","wafAction":"allow"}}
+{"type":"request","data":{"timestamp":"2026-12-02T03:18:09.713Z","projectId":"prj_hoVe6pt2KAMlylXpJKeA87O0yJfu","requestId":"grsg9-1796181489713-48c5317af3ab","deploymentId":"dpl_BRLsCuCn3nZuhK2BYJaYaNzAisse","environment":"production","requestHostname":"www.dinamorentacar.co","requestPath":"/api/cron/p2p-check-pending","requestMethod":"GET","httpStatus":401,"route":"/api/cron/p2p-check-pending","pathType":"streaming_func","cacheResult":"MISS","edgeNetworkRegion":"iad1","service":"/api/cron/p2p-check-pending","clientIpCountry":"CO","clientUserAgent":"node","wafAction":"allow"}}
+{"type":"request","data":{"timestamp":"2026-12-01T23:08:42.077Z","projectId":"prj_hoVe6pt2KAMlylXpJKeA87O0yJfu","requestId":"47mr5-1796166522077-d8fb0b5fa0c7","deploymentId":"dpl_8FQk6eEQFrgCX5rKp8EsdBZGKfeE","environment":"production","requestHostname":"www.dinamorentacar.co","requestPath":"/api/cron/p2p-check-pending","requestMethod":"GET","httpStatus":401,"route":"/api/cron/p2p-check-pending","pathType":"streaming_func","cacheResult":"MISS","edgeNetworkRegion":"iad1","service":"/api/cron/p2p-check-pending","clientIpCountry":"CO","clientUserAgent":"curl/8.22.0","wafAction":"allow"}}
+{"type":"request","data":{"timestamp":"2026-12-01T16:05:38.206Z","projectId":"prj_hoVe6pt2KAMlylXpJKeA87O0yJfu","requestId":"25mcx-1796141138206-3e278bb327df","deploymentId":"dpl_HHjDMAvV8ismmaZv5ELyczHqXWTz","environment":"production","requestHostname":"www.dinamorentacar.co","requestPath":"/api/cron/p2p-check-pending","requestMethod":"GET","httpStatus":401,"route":"/api/cron/p2p-check-pending","pathType":"streaming_func","cacheResult":"MISS","edgeNetworkRegion":"iad1","service":"/api/cron/p2p-check-pending","clientIpCountry":"CO","clientUserAgent":"curl/8.22.0","wafAction":"allow"}}
+{"type":"summary","recordsReturned":6,"timeRange":{"start":"2026-12-01T15:45:00.000Z","end":"2026-12-02T13:46:41.000Z"},"pagination":{"hasMore":false,"next":null},"excludedIntervals":[]}
+
+Ejecuciones del programador : 1
+Última ejecución            : 2026-12-02T08:00:18.076Z (HTTP 200)
+
+--- Lectura del resultado ---
+- El programador tiene /api/cron/p2p-check-pending en «0 8 * * *», igual que vercel.json: un único barrido cada 24 h.
+- La ventana arranca el 1-dic-2026 a las 15:45 UTC, justo después del último barrido de la recurrencia de 10 minutos (15:40:49): antes de esa hora la cuenta incluiría ejecuciones de la programación vieja.
+- 1 ejecución(es) del cron en la ventana; la última 2026-12-02T08:00:18.076Z con HTTP 200.
+
+Estado: COMPLETA: programación y ejecución documentadas.
