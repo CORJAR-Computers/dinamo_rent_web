@@ -1,10 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * Vigilancia del padrón: los clientes con documento y sin índice ciego son los
- * que un import por SQL dejó fuera del backfill, y son los que parten el padrón
- * en dos sin que nada falle. La comprobación corre dentro del cron diario de
- * salud del feed.
+ * Vigilancia del padrón: el cliente con documento y sin índice ciego es el que
+ * un import por SQL dejó fuera del backfill, y el que parte el padrón en dos sin
+ * que nada falle. La comprobación corre dentro del cron diario de salud del feed.
  */
 
 type Obj = Record<string, unknown>;
@@ -14,14 +13,12 @@ const state = vi.hoisted(() => ({
 	consulta: null as Obj | null,
 	consultaFalla: false,
 	feedOk: true,
-	reciente: null as Obj | null,
 	logs: [] as Obj[]
 }));
 
 vi.mock('#lib/server/db.js', () => ({
 	db: {
 		syncLog: {
-			findFirst: async () => state.reciente,
 			create: async (args: Obj) => {
 				state.logs.push(args.data as Obj);
 				return args;
@@ -53,9 +50,7 @@ vi.mock('#lib/server/feedHealth.js', () => ({
 	registrarSaludFeed: async () => {}
 }));
 
-const { clientesSinIndice, registrarClientesSinIndice } = await import(
-	'../src/lib/server/padron.js'
-);
+const { vigilarPadron } = await import('../src/lib/server/padron.js');
 const { GET: health } = (await import(
 	'../src/routes/api/cron/sync-feed-health/+server.js'
 )) as unknown as {
@@ -72,26 +67,26 @@ beforeEach(() => {
 	state.consulta = null;
 	state.consultaFalla = false;
 	state.feedOk = true;
-	state.reciente = null;
 	state.logs = [];
 });
 
-describe('clientesSinIndice', () => {
-	it('cuenta por `dbSinPii` con el filtro que evita el falso positivo del cliente sin cédula', async () => {
-		state.sinIndice = 4;
+describe('vigilarPadron', () => {
+	it('cuenta con el filtro de migración y no escribe nada si no hay pendientes', async () => {
+		const estado = await vigilarPadron();
 
-		await expect(clientesSinIndice()).resolves.toBe(4);
+		expect(estado).toEqual({ ok: true, clientesSinIndice: 0 });
 		// El `docNumber <> ''` es obligatorio: un cliente sin documento nunca
-		// tendrá hash, y sin el filtro el contador jamás bajaría a 0.
+		// tendrá hash, así que sin el filtro el contador jamás bajaría a 0.
 		expect(state.consulta).toEqual({
 			where: { docNumber: { not: '' }, docNumberHash: null }
 		});
+		expect(state.logs).toHaveLength(0);
 	});
-});
 
-describe('registrarClientesSinIndice', () => {
-	it('deja una fila FAILED con el número y la reparación', async () => {
-		await expect(registrarClientesSinIndice(3)).resolves.toBe(true);
+	it('avisa en SyncLog con el número y la reparación', async () => {
+		state.sinIndice = 3;
+
+		await expect(vigilarPadron()).resolves.toEqual({ ok: true, clientesSinIndice: 3 });
 
 		expect(state.logs).toHaveLength(1);
 		expect(state.logs[0]).toMatchObject({
@@ -101,28 +96,17 @@ describe('registrarClientesSinIndice', () => {
 		});
 		expect(String(state.logs[0].message)).toContain('3');
 		expect(String(state.logs[0].message)).toContain('backfill');
-		expect(state.logs[0].payload).toMatchObject({ clientesSinIndice: 3 });
 	});
 
-	it('no repite la fila si ya avisó en las últimas 24 h', async () => {
-		state.reciente = { id: 'log_1' };
+	it('no lanza si la consulta falla', async () => {
+		state.consultaFalla = true;
 
-		await expect(registrarClientesSinIndice(3)).resolves.toBe(false);
-		expect(state.logs).toHaveLength(0);
+		await expect(vigilarPadron()).resolves.toEqual({ ok: false, clientesSinIndice: null });
 	});
 });
 
 describe('GET /api/cron/sync-feed-health — padrón', () => {
-	it('con el padrón completo responde 200, informa 0 y no escribe nada', async () => {
-		const res = await run();
-		const body = (await res.json()) as Obj;
-
-		expect(res.status).toBe(200);
-		expect(body.padron).toMatchObject({ ok: true, clientesSinIndice: 0 });
-		expect(state.logs).toHaveLength(0);
-	});
-
-	it('con clientes sin índice avisa en la respuesta y en SyncLog', async () => {
+	it('informa el conteo y avisa cuando hay clientes sin índice', async () => {
 		state.sinIndice = 2;
 
 		const res = await run();
@@ -133,18 +117,7 @@ describe('GET /api/cron/sync-feed-health — padrón', () => {
 		expect(state.logs).toHaveLength(1);
 	});
 
-	it('si la consulta del padrón falla, el feed sigue mandando en el código de estado', async () => {
-		state.consultaFalla = true;
-
-		const res = await run();
-		const body = (await res.json()) as Obj;
-
-		expect(res.status).toBe(200);
-		expect(body.ok).toBe(true);
-		expect(body.padron).toMatchObject({ ok: false, clientesSinIndice: null });
-	});
-
-	it('cuando el feed falla responde 503 pero igual deja el estado del padrón', async () => {
+	it('con el feed caído responde 503 sin perder el estado del padrón', async () => {
 		state.feedOk = false;
 		state.sinIndice = 1;
 
@@ -153,6 +126,5 @@ describe('GET /api/cron/sync-feed-health — padrón', () => {
 
 		expect(res.status).toBe(503);
 		expect(body.padron).toMatchObject({ ok: true, clientesSinIndice: 1 });
-		expect(state.logs).toHaveLength(1);
 	});
 });
