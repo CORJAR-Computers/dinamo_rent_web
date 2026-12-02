@@ -122,8 +122,8 @@ ventana de historial. Ningún criterio de aborto de §6 del plan necesita mirar 
 
 El costo de la alternativa, para que la decisión quede tomada con números: Launch es pago por uso
 —**$0,106 por CU-hora**, $0,35 por GB-mes de datos y $0,20 por GB-mes de historial— y, con el consumo
-medido (§2.2: del orden de 4 CU-horas cada día y medio, 33,3 MB de datos), sale del orden de **7 a 10
-dólares al mes**.
+medido (§2.2: del orden de 4 CU-horas cada día y medio, 33,3 MB de datos), sale del orden de **11 a 12
+dólares al mes** con el ritmo de hoy (§2.2.1 desglosa los tres escenarios).
 
 Se revisa solo por un motivo distinto del corte: el plan Free limita el cómputo a **100 CU-horas al mes
 por proyecto** y, al agotarlas, **suspende la base hasta el mes siguiente** (las conexiones fallan con
@@ -212,13 +212,57 @@ La red se mide como porcentaje del cupo, contra el periodo de `consumption_perio
    medidor de red y no el de cómputo, el sondeo no es el culpable: hay un bucle, un reintento sin espera
    o una consulta que devuelve filas de más, y se corrige eso en vez de esperar al cambio de mes.
 2. **Subir a Launch** (*Billing → Upgrade plan*): pago por uso (~$0,106/CU-hora; con el consumo medido,
-   del orden de 7 a 10 USD al mes), sin cambios de código ni de Vercel. Neon reanuda de inmediato el
+   del orden de 11 a 12 USD al mes, §2.2.1), sin cambios de código ni de Vercel. Neon reanuda de inmediato el
    cómputo suspendido al salir del Free, y de paso la ventana de restauración pasa a 7 días (§2.1).
 3. **O el complemento «Increase your limits»** (*Billing*, 10 USD/mes fijos): deja 250 CU-horas, 5 GB y
-   25 GB de red, sin cambiar de plan ni la ventana de 6 h. Sirve si el problema es solo el cupo.
+   25 GB de red, sin cambiar de plan ni la ventana de 6 h. Sirve si el problema es solo el cupo. **Pero
+   ya no aparece en la página de precios del 4-nov-2026**, así que el camino con el que se cuenta es el
+   paso 2.
 
 Si aun así el punto §4.1 del humo falla con `500` y la base no responde, el sospechoso es este y no
 PlacetoPay: se aborta el corte, se sube de plan y se reanuda cuando los cómputos estén arriba (§7).
+
+### 2.2.1 Costo de Launch y procedimiento para el día que se agote el cupo
+
+Precios de la página de Neon del 4-nov-2026: **$0,106 por CU-hora**, **$0,35 por GB-mes** de datos y
+**$0,20 por GB-mes** de historial de *instant restore*. No hay cargo base ni mínimo mensual —se factura al
+cierre del mes lo consumido—, las facturas por debajo de $0,50 no se cobran, y el plan aplica a la
+**organización**, no al proyecto (aquí hay uno solo).
+
+La base del cálculo es la lectura de §2.2: **15.899 CU-segundos en 29,12 h** (4,42 CU-horas) sobre
+57.976 s de cómputo activo. De ahí salen los dos números que gobiernan la factura: tamaño medio de
+**0,274 CU** y **52 % del tiempo despierto**. Ese 52 % no es casualidad —el sondeo del ERP corre en
+horario de mostrador, así que la base duerme de noche—; si algún día pasa a 24 h, aplica el escenario 2.
+
+| Escenario | Supuesto | CU-horas/mes | Cómputo | Total |
+| --- | --- | --- | --- | --- |
+| Ritmo actual | 52 % despierto a 0,274 CU | ~106 | $11,24 | **≈ $11,40** |
+| Nunca duerme | sondeo 24/7: 744 h × 0,274 CU | ~204 | $21,61 | **≈ $22** |
+| Sondeo cada 15 min | duerme entre sondeos: ~248 h × 0,25 CU | ~62 | $6,57 | **≈ $7** |
+
+Los totales suman el almacenamiento (33 MB ≈ $0,01) y el historial de 7 días (≈ $0,15); la transferencia
+de red no cuesta, porque Launch incluye 500 GB. Son **techos de cálculo**, no promesas: en Launch el
+autoscaling llega a 16 CU, así que un pico sostenido sube la factura por encima de esos 0,274 CU medios,
+y cada rama que se conserve —por ejemplo la del respaldo de T0— añade **$1,50 al mes** mientras exista.
+
+**Requisito para que el paso 2 dure minutos:** la organización necesita una **tarjeta cargada en
+*Billing*** antes del día. El plan Free no la pide y no se cobra nada mientras se siga en Free, pero el
+upgrade sí, y sin tarjeta el procedimiento se detiene en el formulario.
+
+**El día que se agote el cupo, en cinco pasos:**
+
+1. **Confirmar que es el cupo y cuál de los dos topes:** `500` en `/`, `SQLSTATE 53000` en los logs y la
+   lectura del comando de §2.2 en **100 CU-horas** o en **5 GB** de red.
+2. **Subir de plan:** `console.neon.tech` con la cuenta dueña de la organización → *Billing* → *Upgrade
+   plan* → **Launch** (no Scale) y confirmar. Neon reanuda el cómputo de inmediato.
+3. **Comprobar que despertó:** `curl -s -o /dev/null -w '%{http_code}\n' https://dinamorentacar.com.co/`
+   tiene que dar `200`, y §4.1 del humo tiene que pasar.
+4. **Anotar** la hora, el mes del incidente y la lectura de ambos medidores, para que el cierre del mes
+   cuadre con la factura.
+5. **Si el upgrade no se puede hacer en ese momento** (sin tarjeta, sin acceso a *Billing*), no se toca
+   producción: se avisa al mostrador de que la web no está tomando reservas y se espera al día 1, que es
+   cuando el cupo se reinicia y el cómputo se levanta solo, sin perder datos.
+
 
 ---
 
