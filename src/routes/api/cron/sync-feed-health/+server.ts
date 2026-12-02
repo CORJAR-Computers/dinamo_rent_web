@@ -16,9 +16,9 @@ import { vigilarPadron } from '#lib/server/padron.js';
  * administrativo muestra) crece con estas filas, así que el aviso también es
  * visible dentro de la aplicación.
  *
- * Desde el corte de PII la misma tarea vigila el padrón de clientes —documento
- * en claro sin índice ciego, que es lo que deja un import por SQL—; no es un
- * fallo del feed y por eso no cambia el código de estado.
+ * Desde el corte de PII la misma tarea vigila los índices ciegos —documento,
+ * correo y cédula con datos pero sin hash, que es lo que deja un import por
+ * SQL—; no es un fallo del feed y por eso no cambia el código de estado.
  */
 export const GET: RequestHandler = async ({ request, url }) => {
 	if (!isCronAuthorized(request, url)) {
