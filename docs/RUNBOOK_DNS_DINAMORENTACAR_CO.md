@@ -1,8 +1,8 @@
 # DNS del dominio nuevo — `dinamorentacar.co` → Vercel
 
-Guía operativa para dejar el dominio nuevo sirviendo el sitio y, después, con correo propio. Sustituye a `docs/RUNBOOK_CAMBIO_DNS_HOSTINGER_VERCEL.md` (ese queda como referencia del `.com`, que **no** se toca).
+Guía operativa para dejar el dominio nuevo sirviendo el sitio. El correo **no** se migra: se queda en `dinamorentacar.com` (§6). Sustituye a `docs/RUNBOOK_CAMBIO_DNS_HOSTINGER_VERCEL.md` (ese queda como referencia del `.com`, que **no** se toca).
 
-> **Regla de oro:** se editan **solo** `A`, `AAAA` del apex y el `CNAME` de `www`. **No** se cambian nameservers (siguen siendo los de Hostinger), ni se toca el correo hasta el paso 6. Si el panel ofrece «Conectar con Vercel» o «Cambiar nameservers», **no** se usa.
+> **Regla de oro:** se editan **solo** `A`, `AAAA` del apex y el `CNAME` de `www`. **No** se cambian nameservers (siguen siendo los de Hostinger), ni se toca el correo del `.com` en ningún momento (§6). Si el panel ofrece «Conectar con Vercel» o «Cambiar nameservers», **no** se usa.
 
 ## 0. Estado real comprobado (2026-11-28, 18:22 UTC)
 
@@ -36,9 +36,9 @@ Respaldo de la zona: `docs/evidencias/DNS_dinamorentacar.co_export_2026-11-28.tx
 | Vercel → Domains | `dinamorentacar.co` (308 → www), `www` y `dinamo-rent-a-car.vercel.app` en Production ✅ |
 | Webhook con `requestId` y sin firma | `401 {"error":"Firma inválida"}` ✅ |
 | Cron sin bearer | `401` ✅ |
-| `MX` / `TXT` / SPF | **no existen** ⛔ correo pendiente (paso 6) |
+| `MX` / `TXT` / SPF | no existen **y así se quedan**: el correo vive en `dinamorentacar.com` (§6) |
 | URL de notificación en Evertec | **pendiente** de actualizar ⛔ |
-| Barrido `dinamorentacar.com` → `.co` en el código | **pendiente** ⛔ |
+| Barrido `dinamorentacar.com` → `.co` en el código | **no se hace**: solo se actualizan URLs del sitio; las direcciones `@dinamorentacar.com` de la UI se quedan porque el correo no migra (§6) |
 
 ## 1. Valores que hay que dejar
 
@@ -68,7 +68,7 @@ Todo en la misma pantalla:
 2. **`AAAA @`** — no debe haber ninguno. Si el panel muestra uno, elimínalo (un `AAAA` de Hostinger deja IPv6 yendo a su parqueo).
 3. **`CNAME www`** — elimina `dinamorentacar.co.` y crea:
    - `CNAME` · `www` · `e3afc53ed41a68b1.vercel-dns-017.com` · TTL 300 · **sin proxy / «DNS only»**
-4. **No toques** `NS`, ni añadas `MX`/`TXT` todavía (paso 6).
+4. **No toques** `NS`, ni añadas `MX`/`TXT` en ningún momento (§6).
 5. Guarda y anota la hora exacta (la usará el paso 4).
 
 ## 4. Verificar la propagación
@@ -179,7 +179,7 @@ Con el respaldo de `docs/evidencias/DNS_dinamorentacar.co_export_2026-11-28.txt`
 2. `CNAME www` → `dinamorentacar.co.`
 3. Espera ~5 min y verifica con `nslookup` contra `artemis.dns-parking.com`.
 
-El correo no se ve afectado por el rollback si el paso 6 ya se hizo: `MX`, SPF, DKIM y DMARC son independientes del `A`/`CNAME`.
+El correo no se ve afectado por el rollback porque el `.com` no se toca en este cambio: `MX`, SPF, DKIM y DMARC son independientes del `A`/`CNAME`.
 
 ## 9. Checklist
 
