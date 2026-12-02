@@ -340,6 +340,11 @@ mostrador.
 
 ## 4. Secuencia del corte (T0)
 
+> **Guion del día:** las órdenes exactas de T0 —cargar las tres variables por stdin desde un archivo
+> temporal, redeploy único, humo sin dinero y plan de aborto— están en
+> [`CORTE_PLACETOPAY_T0.md`](CORTE_PLACETOPAY_T0.md). Esta sección explica el porqué; ese documento es
+> lo que se teclea.
+
 **Preliminares (T-7 a T-2)**
 - [ ] Credenciales de producción de Evertec en mano (`P2P_LOGIN`, `P2P_TRAN_KEY`) y confirmación de
       que la cuenta de comercio está habilitada en producción.
