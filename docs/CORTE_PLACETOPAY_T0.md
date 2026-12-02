@@ -192,42 +192,80 @@ verificado el 2-dic-2026.)
 
 **4.3 El checkout ya es el de producción**
 
-Con una reserva desechable, en `/admin/reservas` → icono del escudo → «Registrar tarjeta de garantía»
-(o «Actualizar medio de pago»). Al abrirse el checkout:
+Con una reserva desechable, en `/admin/reservas` → icono del escudo. Abre el modal «Tarjeta de Garantía /
+Suscripción», cuyo botón de tokenización tiene **tres textos posibles** según el estado del token:
 
-- La barra del navegador muestra **`checkout.placetopay.com`**, **no** `checkout-test.placetopay.com`.
-  Es la prueba de que `P2P_ENV=prod` llegó al despliegue.
-- Ya **no** aparece el aviso «No habrá afectación monetaria» (texto del propio checkout).
+| Reserva | Texto del botón |
+|---|---|
+| sin token | «Registrar tarjeta de garantía» |
+| con token, aunque esté `CANCELADO` | «Actualizar medio de pago» |
+| con token vencido | «Registrar nueva tarjeta (re-tokenización)» |
+
+Con la reserva desechable, que no tiene token, es el primero. Al pulsarlo **navega la pestaña actual** al
+checkout (`window.location.href`): no abre una pestaña nueva, así que no cierres el panel dando por hecho
+que sigue detrás. La vuelta pasa por
+`/api/payments/token/resubscribe/return/[reservationId]`, que exige la cookie de admin y sin ella lleva a
+`/admin/login`.
+
+En el checkout:
+
+- La barra del navegador muestra **`checkout.placetopay.com`**, **no** `checkout-test.placetopay.com`: en
+  el código `prod` usa `checkout.placetopay.com` y `test` usa `checkout-test.placetopay.com`, así que el
+  host es la prueba de que `P2P_ENV=prod` llegó al despliegue.
+- Ya **no** aparece el aviso «No habrá afectación monetaria». Es texto del propio checkout y solo se ve
+  abriéndolo: cuenta como observación visual, no como una comprobación que el guion pueda automatizar.
 - Si en su lugar sale un error de configuración de la pasarela, es el *fail closed* esperado cuando
   falta `P2P_ENV` o alguna de las dos credenciales: revisar §3.5 y redesplegar, sin tocar nada más.
 
 **4.4 El token queda guardado como activo**
 
-Al volver del checkout, en la fila de la reserva: «Tarjeta Garantía (activa)», `cardLast4` correcto,
-`tokenValidUntil` poblado y `SyncLog` con `[Token] Tarjeta de garantía actualizada para reserva …`.
+Al volver del checkout, en la fila de la reserva: «Tarjeta Garantía (activa)» —el mismo chip muestra
+«(vencida el AAAA-MM-DD)» o «(cancelada)» cuando corresponde—, `cardLast4` correcto, `tokenValidUntil`
+poblado y `SyncLog` con `[Token] Tarjeta de garantía actualizada para reserva …`.
 
 **4.5 La invalidación funciona en producción**
 
-En el modal, «Cancelar suscripción e invalidar token» → `200`, el estado pasa a cancelado y aparece
-`[Token] Suscripción cancelada y token invalidado…` en `SyncLog`. Esto prueba la revocación contra
-`checkout.placetopay.com` sin gastar un peso.
+En el modal, «Cancelar suscripción e invalidar token» (`POST /api/payments/token/invalidate`) → `200`,
+el estado pasa a cancelado y aparece `[Token] Suscripción cancelada y token invalidado…` en `SyncLog`.
+Esto prueba la revocación contra `checkout.placetopay.com` sin gastar un peso. Un **`400`** en una
+reserva sin token o con el token ya cancelado es la respuesta correcta y no un fallo del corte: la lista A
+de hoy está llena de tokens `CANCELADO` y ahí ese código es el esperado.
 
 **4.6 La sonda sigue autenticada**
 
+El `.env` local **no tiene `CRON_SECRET`** (solo `ADMIN_PASSWORD`, `ADMIN_SECRET`, `DATABASE_URL`,
+`DESKTOP_SYNC_TOKEN`, `DIRECT_URL` y `NODE_ENV`), así que la cabecera va con `DESKTOP_SYNC_TOKEN`, que la
+sonda también acepta:
+
 ```bash
 set -a; . ./.env; set +a           # no imprime nada
-curl -sS -o /dev/null -w '%{http_code}\n' \
-  -H "Authorization: Bearer $CRON_SECRET" \
+curl -sS -w '\n%{http_code}\n' \
+  -H "Authorization: Bearer $DESKTOP_SYNC_TOKEN" \
   https://www.dinamorentacar.co/api/cron/p2p-check-pending
 ```
 
-Esperado `200` (sin cabecera debe dar `401`). Si la sonda registrara `EXPIRADO` en tokens que acabas de
-crear, para: el reloj o el host no son los de producción.
+Esperado **`200`** y este JSON:
+
+```json
+{ "ok": true, "timestamp": "…", "processedCount": 0, "deferredCount": 0,
+  "expiredTokenCount": 0, "expiredTokens": [], "results": [] }
+```
+
+- Sin cabecera debe dar **`401`** con `{"ok":false,"error":"No autorizado para ejecutar la sonda."}`. Esa
+  es la prueba negativa; con `$CRON_SECRET` vacío también da `401`, y en pleno corte eso se leería como
+  una sonda rota, que no es el caso.
+- `?test=true` **no** sirve en producción: el atajo solo vale con `NODE_ENV` distinto de `production`.
+- **`processedCount: 0` es normal**: hay pagos `PENDIENTE` en base y el barrido no los toma como
+  candidatos, así que un `200` con `results: []` no significa que la sonda no esté mirando nada.
+- Si la sonda registrara `EXPIRADO` en tokens que acabas de crear, para: el reloj o el host no son los de
+  producción.
 
 **4.7 Nada de sandbox quedó vivo**
 
-Con el humo en verde, el siguiente paso ya es el cobro mínimo real (§5 del plan). El cobro, el reverso y
-la re-tokenización de la lista A son operativos y no forman parte de este humo.
+Con el humo en verde, el siguiente paso ya es el cobro mínimo real (§5 del plan). El botón de cobro (icono
+naranja de tarjeta → «Cobro a Tarjeta de Garantía», «Confirmar y Cobrar») **solo aparece cuando el token
+está `ACTIVO`**: es el estado que deja 4.4, así que antes de ese paso no hay nada que cobrar en el panel.
+El cobro, el reverso y la re-tokenización de la lista A son operativos y no forman parte de este humo.
 
 ---
 
