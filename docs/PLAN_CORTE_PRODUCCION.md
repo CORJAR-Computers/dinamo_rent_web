@@ -74,7 +74,7 @@ Evidencia: [`evidencias/SONDA_PRODUCCION_2026-11-30.txt`](evidencias/SONDA_PRODU
 > posterior de `main`), las **11 migraciones** están aplicadas en producción (`migrate deploy` aplicó
 > `20261130120000_pii_cifrado` y `20261201120000_reservations_doc_photo_columns`) y el código viaja
 > en `main` desde el merge del **PR #49** (`27e48fb`), servido por el despliegue de Production
-> posterior al merge. **Backfill ejecutado el 2-dic-2026** (`restantes` 0 en ambas tablas, sin conflictos); lo que queda es, días después, retirar la adopción del heredado. Registro de cuando se redactó: «solo faltaba el backfill hasta `restantes` 0 —necesitaba una sesión
+> posterior al merge. **Backfill ejecutado el 2-dic-2026** (`restantes` 0 en ambas tablas, sin conflictos). La **adopción del heredado quedó retirada el 2-dic-2026**: la comprobación de solo lectura se repitió tras un ciclo real de escrituras (una reserva nueva y un barrido del ERP que devolvió `0` creados y `1` actualizados) y volvió a dar 0 en los seis conteos. Registro de cuando se redactó: «solo faltaba el backfill hasta `restantes` 0 —necesitaba una sesión
 > de administrador—».
 >
 > Enunciado original, conservado como registro: «La migración viaja en la rama
@@ -137,21 +137,26 @@ Las filas existentes quedan con el hash en `NULL` —Postgres admite varios `NUL
    idempotente (una fila está pendiente mientras alguna columna personal siga en claro) y solo
    responde `POST`: sin sesión devuelve 401. **Ejecutado el 2-dic-2026:** `?dryRun=true` devolvió `pendientesAntes` 10 (clientes) y 11 (reservas) con `escritos` 0, como corresponde; después, con `?lote=500`, una sola vuelta escribió 10/10 y 11/11 con `restantes` 0 y `conflictos` 0 en las dos tablas.
 
-5. **Retirar la adopción del heredado** (días después, no en esta ventana). Es un puente, no algo
-   permanente: mientras siga, cada reserva y cada cliente sincronizado pagan un `UPDATE` que ya no
-   encuentra nada que adoptar. Cuándo y cómo, en «Retirar la adopción del heredado», más abajo.
+5. ✅ **Adopción del heredado retirada el 2-dic-2026.** Era un puente, no algo permanente: cada
+   reserva y cada cliente sincronizado pagaban un `UPDATE` que ya no encontraba nada que adoptar.
+   Se retiró al confirmar el 0 tras un ciclo real de escrituras. Cómo quedó, en «Retirar la
+   adopción del heredado», más abajo.
 
 > ⚠️ **Por qué el backfill era obligatorio** (cumplido el 2-dic-2026). `POST /api/reservations` y
 > `POST /api/sync/customers` buscan al cliente por `docNumberHash`, y una fila antigua lo tiene en
-> `NULL`. Para que eso no parta el maestro en dos, las dos rutas adoptan primero al heredado:
-> `adoptarHeredadoSinHash` compara el `docNumber` en claro y le rellena el índice ciego. Aun así el
-> backfill corre en la misma ventana del deploy, no «al día siguiente»: hasta que pasa, el documento
-> y el correo del cliente siguen en claro en la base (la adopción solo escribe el hash), y un
-> duplicado que ya exista no se fusiona —la adopción devuelve 0 y el backfill reporta el
+> `NULL`. Para que eso no partiera el maestro en dos, las dos rutas adoptaban primero al heredado con
+> `adoptarHeredadoSinHash`, que comparaba el `docNumber` en claro y le rellenaba el índice ciego. Aun así el
+> backfill corría en la misma ventana del deploy, no «al día siguiente»: hasta que pasa, el documento
+> y el correo del cliente siguen en claro en la base (la adopción solo escribía el hash), y un
+> duplicado que ya exista no se fusiona —la adopción devolvía 0 y el backfill reporta el
 > conflicto—.
 >
-> **Cumplido:** el barrido terminó el 2-dic-2026 con `restantes` 0, así que la adopción ya no encuentra nada que rellenar y solo queda retirarla. Las dos rutas dejan de adoptar en cuanto el barrido termina de verdad: ver «Retirar la adopción
-> del heredado», más abajo.
+> **Cumplido el backfill y confirmada la retirada (2-dic-2026):** el barrido terminó ese día con
+> `restantes` 0 y la comprobación de solo lectura se repitió después de un ciclo real de
+> escrituras —una reserva nueva y un barrido del ERP—, dando 0 otra vez. Con eso se retiró la
+> adopción: las dos rutas ya no ejecutan ese `UPDATE` previo. Si volviera a aparecer un
+> `docNumberHash` en NULL, la vía de arreglo sigue siendo correr el backfill. Detalle en
+> «Retirar la adopción del heredado», más abajo.
 
 **Comprobación** (solo lectura, sin datos personales):
 
@@ -172,17 +177,20 @@ que el barrido no terminó. Lo mismo vale para `customerEmailHash` y `customerId
 cuando la columna está vacía. Comprobado en el ensayo del 1-dic-2026 contra Postgres local:
 3 clientes migrados, `restantes` 0 y, sin el filtro, `sin_hash` en 1 por la fila sin cédula. **Verificado en producción el 2-dic-2026** con un script `pg` temporal de solo lectura sobre `DIRECT_URL`, borrado al terminar (no imprimió la cadena de conexión ni datos personales): `customers` 10 filas, 10 con `docNumber` cifrado, **0 en claro y 0 sin hash**; `reservations` 11 filas, 11 con `customerEmail` cifrado, **0 en claro** y **0 sin hash** en email y cédula; 0 filas pendientes por el criterio del propio endpoint en ambas tablas. Las 21 filas existentes quedaron cifradas con la clave nueva.
 
-**Retirar la adopción del heredado** (`adoptarHeredadoSinHash`). Es un puente, no un accesorio
-permanente. Esta misma migración retira el índice de `customers.docNumber`, así que el `UPDATE …
-WHERE "docNumberHash" IS NULL AND "docNumber" = …` que corre al principio de cada reserva y de cada
-cliente sincronizado no tiene índice que lo acote: recorre `customers` entera, y abre una escritura
-en el camino caliente, para no escribir nada. Su trabajo lo hereda el backfill: mientras alguna fila
-siga sin índice ciego, la vía de arreglo es volver a correrlo.
+**Retirar la adopción del heredado** (`adoptarHeredadoSinHash`) — **retirada el 2-dic-2026.** Era un
+puente, no un accesorio permanente. Esta misma migración retira el índice de `customers.docNumber`,
+así que el `UPDATE … WHERE "docNumberHash" IS NULL AND "docNumber" = …` que corría al principio de
+cada reserva y de cada cliente sincronizado no tenía índice que lo acotara: recorría `customers`
+entera, y abría una escritura en el camino caliente, para no escribir nada. Su trabajo lo hereda el
+backfill: mientras alguna fila siga sin índice ciego, la vía de arreglo es volver a correrlo.
 
-*Cuándo.* La comprobación ya da 0 en producción (2-dic-2026); falta sostenerlo tras un ciclo completo de escrituras —al
-menos un barrido del ERP (`POST /api/sync/customers`) y unos días de reservas—. **`restantes: 0` del
-backfill no basta**: ese contador descuenta los choques de `customers_docNumberHash_key` (van en
-`conflictos`, aparte), así que puede haber filas con el hash en NULL y `restantes` en 0.
+*Cuándo.* La comprobación dio 0 en producción el 2-dic-2026 y se repitió después de un ciclo real
+de escrituras —una reserva creada por `POST /api/reservations`, con documento y ambos índices
+ciegos ya rellenos, y un barrido del ERP por `POST /api/sync/customers` que devolvió `0` creados y
+`1` actualizados, encontrando al cliente por el hash—: los seis conteos siguieron en 0, también
+tras borrar las dos filas de prueba. Con eso se retiró el puente. **`restantes: 0` del backfill no
+bastaba**: ese contador descuenta los choques de `customers_docNumberHash_key` (van en
+`conflictos`, aparte), así que podía haber filas con el hash en NULL y `restantes` en 0.
 
 *Comprobación previa* (solo lectura, sin datos personales; las dos tienen que dar 0):
 
@@ -198,9 +206,10 @@ WHERE "docNumber" <> '' AND "docNumber" NOT LIKE 'enc:v1:%';
 
 Si el segundo no es 0, quedan filas que el backfill todavía ve como pendientes: se corre otra vez y
 se repite la comprobación. Si el primero no es 0 con el segundo en 0, es un duplicado que choca con
-la clave única: se fusiona a mano. En ninguno de los dos casos se retira la adopción.
+la clave única: se fusiona a mano. Mientras la adopción seguía en el código, en ninguno de los dos
+casos se retiraba.
 
-*Cómo.* Un PR aparte, sin migración y sin tocar `PII_KEY`, que:
+*Cómo queda.* Un PR aparte, sin migración y sin tocar `PII_KEY`, que:
 
 - quita `adoptarHeredadoSinHash(db, cleanDoc)` de `POST /api/reservations` y de
   `POST /api/sync/customers`;
@@ -208,15 +217,18 @@ la clave única: se fusiona a mano. En ninguno de los dos casos se retira la ado
   existía solo para cifrar, en esa misma escritura, el documento en claro de la fila recién adoptada,
   y sin adopción no queda ninguna;
 - borra `adoptarHeredadoSinHash` de `src/lib/server/pii.ts`, la emulación de `$executeRaw` de
-  `tests/helpers/fakePrisma.ts` y las pruebas `tests/pii.heredado.test.ts` y
-  `tests/sync.customers.heredado.test.ts`; el aviso ⚠️ del backfill pasa a leerse como historia;
-- se despliega como cualquier otro cambio. No hay prisa por hacerlo: el coste es un recorrido de más
-  por petición, no un fallo.
+  `tests/helpers/fakePrisma.ts` y la prueba `tests/pii.heredado.test.ts`; el caso de
+  `POST /api/sync/customers` que no hablaba de heredados —alta y actualización sin duplicar— se
+  conserva en `tests/sync.customers.test.ts`, y el ensayo del corte deja de ensayar la adopción,
+  porque ya no hay puente que ensayar;
+- deja el aviso ⚠️ del backfill como historia, que es como se lee ahora;
+- se despliega como cualquier otro cambio. No había prisa: el coste era un recorrido de más por
+  petición, no un fallo.
 
 *Después.* Si vuelve a aparecer un `docNumberHash` en NULL —una carga hecha por fuera de la
 aplicación, un import del ERP por SQL— el padrón se parte otra vez: la ruta no ve esa fila por hash
-y crea el duplicado. La reparación es correr el backfill, no reintroducir la adopción. El registro
-del corte anota la fecha y el SHA con el que se retiró.
+y crea el duplicado. La reparación es correr el backfill, no reintroducir la adopción. El registro anota la fecha de la retirada
+(2-dic-2026) y el commit de este PR, que es el que retira el puente.
 
 *Guardas.* Desde el backfill hay dos mecanismos en `main` que avisan si vuelve a aparecer una fila
 sin índice ciego, y ninguno es la adopción:
