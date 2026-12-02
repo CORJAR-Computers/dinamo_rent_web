@@ -27,9 +27,8 @@ function createClient() {
  * Solo debe usarse en la migración de datos (`/api/admin/pii/cifrar`), que
  * necesita ver el ciphertext para saber qué filas ya están convertidas.
  *
- * Las rutas no lo necesitan para trabajar con filas heredadas: la adopción del
- * cliente sin índice ciego va por `db.$executeRaw` (`pii.ts`), que tampoco pasa
- * por la extensión.
+ * Las rutas no lo necesitan: trabajan siempre con `db`, que cifra al escribir y
+ * descifra al leer.
  */
 const clienteBase = globalForPrisma.prismaSinPii ?? createClient();
 

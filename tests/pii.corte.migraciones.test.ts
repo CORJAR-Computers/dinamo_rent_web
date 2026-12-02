@@ -9,7 +9,6 @@ import { PrismaClient } from "#generated/client.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   PREFIJO_CIFRADO,
-  adoptarHeredadoSinHash,
   descifrar,
   extensionPii,
   hashDocumento,
@@ -32,14 +31,14 @@ import {
  *     fila sin cédula y dos reservas.
  *  3. Aplica las migraciones pendientes sobre esas filas (`migrate deploy`), que
  *     es lo que el runbook hace antes del deploy.
- *  4. Corre la adopción (`adoptarHeredadoSinHash`) y crea el duplicado que deja
- *     la ventana entre el deploy y el barrido: una fila canónica, ya cifrada y
- *     con hash, para el mismo documento de un heredado.
+ *  4. Crea el duplicado que dejó la ventana entre el deploy y el barrido: una
+ *     fila canónica, ya cifrada y con hash, para el mismo documento de un
+ *     heredado.
  *  5. Corre el backfill por lotes hasta `restantes` 0 y comprueba que el
  *     duplicado se cuenta en `conflictos`, no en escritos.
  *  6. Ejecuta las consultas de comprobación del runbook: el conflicto deja
- *     `sin_hash` en 1 (por eso `restantes: 0` no basta para retirar la
- *     adopción); fusionada la fila a mano, las dos dan 0.
+ *     `sin_hash` en 1 (por eso `restantes: 0` no basta); fusionada la fila a
+ *     mano, las dos dan 0.
  *
  * La base se crea y se borra en cada ejecución, así que no toca la que usan los
  * demás tests. Solo corre cuando hay un Postgres de servicio: en CI lo pone el
@@ -162,7 +161,7 @@ function migrateDeploy(config: string, url: string): void {
 
 const describeCorte = urlServicio ? describe : describe.skip;
 
-describeCorte("corte PII — migraciones, adopción y backfill contra Postgres", () => {
+describeCorte("corte PII — migraciones y backfill contra Postgres", () => {
   let nombreBase = "";
   let urlBase = "";
   let urlCorte = "";
@@ -395,34 +394,6 @@ describeCorte("corte PII — migraciones, adopción y backfill contra Postgres",
   );
 
   it(
-    "adopta al heredado: rellena su índice ciego y el upsert por hash lo encuentra",
-    async () => {
-      const adoptados = await adoptarHeredadoSinHash(db!, DOC_A);
-      expect(adoptados).toBe(1);
-
-      const [fila] = await crudo!.$queryRawUnsafe<ClienteCrudo[]>(
-        `SELECT "docNumber", "docNumberHash", "names", "email" FROM customers WHERE "id" = 'cli_heredado_a'`,
-      );
-      expect(fila.docNumberHash).toBe(hashDocumento(DOC_A));
-      // La adopción solo escribe el hash: el documento sigue en claro hasta el
-      // backfill, que es justo lo que mide la comprobación del runbook.
-      expect(fila.docNumber).toBe(DOC_A);
-      expect(fila.docNumber.startsWith(PREFIJO_CIFRADO)).toBe(false);
-
-      // El `findUnique` por índice ciego que hace la ruta ya lo ve.
-      const encontrado = await db!.customer.findUniqueOrThrow({
-        where: { docNumberHash: hashDocumento(DOC_A) },
-      });
-      expect(encontrado.id).toBe("cli_heredado_a");
-      expect(encontrado.docNumber).toBe(DOC_A);
-
-      // Repetirla no adopta nada y no reescribe.
-      expect(await adoptarHeredadoSinHash(db!, DOC_A)).toBe(0);
-    },
-    60_000,
-  );
-
-  it(
     "corre el backfill hasta restantes 0 y cuenta el duplicado preexistente como conflicto",
     async () => {
       // La ventana entre el deploy y el barrido: el código nuevo crea la fila
@@ -443,9 +414,9 @@ describeCorte("corte PII — migraciones, adopción y backfill contra Postgres",
 
       const primera = await backfill("?lote=50");
 
-      // Pendientes: los dos heredados con documento (uno ya adoptado) y la fila
-      // sin cédula, que igual tiene nombre, correo y teléfono en claro. La
-      // canónica recién creada ya está cifrada y no entra.
+      // Pendientes: los dos heredados con documento y la fila sin cédula, que
+      // igual tiene nombre, correo y teléfono en claro. La canónica recién
+      // creada ya está cifrada y no entra.
       expect(primera.clientes.pendientesAntes).toBe(3);
       expect(primera.clientes.escritos).toBe(2);
       expect(primera.clientes.conflictos).toBe(1);
@@ -488,8 +459,8 @@ describeCorte("corte PII — migraciones, adopción y backfill contra Postgres",
       expect(sinDoc.docNumberHash).toBeNull();
 
       // La comprobación del runbook: con el conflicto sin resolver, `sin_hash`
-      // sigue en 1 aunque `restantes` ya sea 0. Por eso el runbook no deja
-      // retirar la adopción con solo mirar la respuesta del backfill.
+      // sigue en 1 aunque `restantes` ya sea 0. Por eso el runbook no daba por
+      // cerrado el corte con solo mirar la respuesta del backfill.
       expect(await comprobacionClientes()).toEqual({ en_claro: 1, sin_hash: 1 });
       expect(await comprobacionReservas()).toEqual({
         email_en_claro: 0,
@@ -528,7 +499,7 @@ describeCorte("corte PII — migraciones, adopción y backfill contra Postgres",
       expect(final.clientes.conflictos).toBe(0);
       expect(final.clientes.restantes).toBe(0);
 
-      // Las dos consultas de «Retirar la adopción del heredado», en 0.
+      // Las dos consultas de comprobación de §0.2, en 0.
       expect(await comprobacionClientes()).toEqual({ en_claro: 0, sin_hash: 0 });
       expect(await comprobacionReservas()).toEqual({
         email_en_claro: 0,
