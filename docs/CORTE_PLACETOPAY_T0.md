@@ -361,6 +361,56 @@ en el acta junto al SHA desplegado y la hora de T0.
 
 ---
 
+**5.6 Los dos casos con fecha viva.** `DIN-2026-6438` y `DIN-2026-8358` son las únicas reservas
+operativas con pickup por delante y sin garantía. Estado real al 2-dic-2026:
+
+| Reserva | Pickup | Devolución | Total | Token | Pago | Cargo |
+|---|---|---|---|---|---|---|
+| `DIN-2026-6438` | 10-dic-2026, 10:00, Crespo | 12-dic | 416.500 | `CANCELADO`, visa `2180` | `PENDIENTE` | 1 × `DEDUCIBLE` 87.500 **`RECHAZADO`** |
+| `DIN-2026-8358` | 15-dic-2026, 10:00, Crespo | 17-dic | 416.500 | `CANCELADO`, visa `2180` | `PENDIENTE` | 1 × `DEDUCIBLE` 87.500 **`RECHAZADO`** |
+
+**Antes de llamar a nadie, verificar qué son.** La evidencia dice que las dos son **residuo de la
+corrida de certificación del 26-nov**, no reservas de clientes: se crearon el 26-nov a las 16:43 y 16:49,
+llevan la misma tarjeta (`visa` `2180`) que el escenario 3 del
+[`RUNBOOK_SESION_CERTIFICACION.md`](RUNBOOK_SESION_CERTIFICACION.md), donde `DIN-2026-8358` figura como
+la reserva del «rechazo no recuperable» con una tarjeta bloqueada, y su único cargo es el `DEDUCIBLE` de
+87.500 que la pasarela rechazó ese día. Sus tokens están `CANCELADO` y con vencimiento `2030-12-31`, que
+es la fecha que devuelve sandbox. La comprobación es de cinco minutos: mirar si esos dos códigos aparecen
+en la lista de reservas del mostrador.
+
+**Decisión si son residuo de certificación (el caso probable):** no se llama a ningún cliente, no se
+marca `SIN GARANTÍA` y no se tocan. Tampoco se purgan: `DIN-2026-8358` es evidencia citada en el runbook
+de la certificación y borrarla rompe ese rastro. Se excluyen del conteo de cierre de §5.5 y se anotan en
+el acta como residuo. Que el comercio decida después si las cancela.
+
+**Decisión si el comercio confirma que alguna es real:** esa sí entra al plan, con estas fechas:
+
+| Reserva | Primer contacto | Recordatorio | Cierre del plazo |
+|---|---|---|---|
+| `DIN-2026-6438` | 4-dic (T-6) | 7-dic (T-3) | 9-dic, 18:00 |
+| `DIN-2026-8358` | 9-dic (T-6) | 11-dic (T-3) | 12-dic, 18:00 |
+
+En cada llamada: que el pago está pendiente, que **no hay ningún cobro** por registrar la tarjeta, y que
+la tarjeta se registra en el mostrador al entregar el vehículo. Cada intento se anota en `notes` con
+fecha, hora y resultado, como manda §5.1.
+
+**Si el corte no llega antes de la entrega**, con la reserva confirmada como real:
+
+1. **No se re-tokeniza en sandbox.** Sería un token que en producción no vale nada, y además deja ruido
+   en el `SyncLog` y una sesión pendiente que vuelve ambigua la siguiente (ver §6).
+2. **La tarjeta se registra en el mostrador**, con el cliente delante, al entregar el vehículo (§5.3). Es
+   la única vía legítima de tener garantía antes del corte.
+3. **La marca `SIN GARANTÍA — corte P2P`** se pone en `notes` al vencer el cierre del plazo de arriba, no
+   antes, y se retira en cuanto el cliente registre la tarjeta.
+4. **No se entrega sin tarjeta** salvo autorización de gerencia anotada con quién y cuándo, igual que en
+   §5.3. El pago `PENDIENTE` es una condición aparte: no sustituye a la garantía.
+5. **No se cancelan** por el corte: son ingresos reales y el corte no es motivo de cancelación.
+
+El cargo `RECHAZADO` de 87.500 que ya tienen **no se toca y no se repite**: es de la certificación y no
+es un cobro del corte. Si alguien lo ve en el panel durante T0, no es un hallazgo.
+
+> Esta sección corrige la recomendación anterior de «contactar a los dos clientes»: antes de llamar hay
+> que confirmar que esos dos códigos no son residuo de la certificación, y la evidencia dice que lo son.
 ## 6. Reintentar una tokenización
 
 Comprobado en sandbox el 2-dic-2026, sin gastar dinero: **sí se puede abrir una segunda sesión de
