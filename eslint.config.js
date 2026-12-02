@@ -28,18 +28,12 @@ export default ts.config(
 		}
 	},
 	{
-		// Ninguna ruta busca ni hace upsert por el documento en claro: desde el corte
-		// de PII el cifrado es aleatorio, así que la única clave que encuentra a un
-		// cliente es `docNumberHash`. Un `where: { docNumber }` solo acierta si la
-		// consulta pasa por la extensión de `db`; con `dbSinPii`, con SQL crudo o en
-		// el backfill vuelve vacío y crea un duplicado, que es como se parte el padrón
-		// en dos sin que nada falle. Y el `upsert` por documento fue lo que abrió la
-		// ventana del 1-dic-2026: Prisma lo compila a `INSERT … ON CONFLICT` sobre un
-		// índice que la migración ya había retirado.
-		//
-		// La única forma permitida es el filtro de migración `docNumber: { not: '' }`
-		// —pregunta si la columna está vacía, no identifica ninguna fila por su
-		// valor— y lleva su `eslint-disable-next-line` con la razón al lado.
+		// El documento se busca por `docNumberHash`: el cifrado es aleatorio, así que
+		// un `where: { docNumber }` en claro solo acierta si la consulta pasa por la
+		// extensión de `db`; con `dbSinPii` o SQL crudo vuelve vacío y duplica, y el
+		// `upsert` por documento abrió la ventana del 1-dic-2026. La única excepción
+		// —el filtro de migración `not: ''`— lleva su `eslint-disable-next-line` con
+		// la razón al lado.
 		files: ['src/**/*.ts'],
 		rules: {
 			'no-restricted-syntax': [
@@ -48,13 +42,13 @@ export default ts.config(
 					selector:
 						"Property[key.name='where'] ObjectExpression > Property[key.name='docNumber']",
 					message:
-						'El documento se busca por docNumberHash: `where: { docNumber }` en claro solo funciona si la consulta pasa por la extensión de db.'
+						'El documento se busca por docNumberHash: en claro solo funciona si la consulta pasa por la extensión de db.'
 				},
 				{
 					selector:
 						"AssignmentExpression > MemberExpression.left[object.name='where'][property.name='docNumber']",
 					message:
-						'El documento se busca por docNumberHash, también al construir el where por partes (`where.docNumber = …`).'
+						'El documento se busca por docNumberHash, también al construir el where por partes.'
 				}
 			]
 		}
