@@ -50,8 +50,9 @@ https://www.dinamorentacar.co/api/webhooks/placetopay
       descargan con su valor real —4 y 32 bytes—, así que no hay que copiarlas antes: se recuperan de
       la propia CLI con el comando de más abajo. La llave se pide a Evertec o se toma del panel de
       PlacetoPay en modo sandbox. Sin esta copia, el plan de reversa de §6 del plan no es ejecutable.
-- [ ] Respaldo de Neon (punto de restauración o rama) y **hora exacta de T0** anotada: es la marca que
-      separa un token de sandbox de uno de producción, porque `payments` no guarda el entorno.
+- [ ] Respaldo de Neon creado **el mismo día del corte** y **hora exacta de T0** anotada: la hora es la
+      marca que separa un token de sandbox de uno de producción, porque `payments` no guarda el entorno.
+      La ventana de restauración y el procedimiento están en §2.1.
 - [ ] Ventana acordada, sin despliegues de código en las 24 h previas, y guion del mostrador listo.
 
 Para recuperar los valores de sandbox que sí son legibles, sin imprimirlos:
@@ -65,6 +66,49 @@ rm -rf "$TMP"
 
 Solo aparece cada nombre con el largo de su valor. Un `[SENSITIVE]` de 11 bytes significa que ese
 Secret no se puede recuperar desde Vercel.
+
+### 2.1 Respaldo de Neon: ventana y restauración comprobada (2-dic-2026)
+
+El proyecto `dinamorent` (`curly-dawn-30991154`, rama `production` = `br-muddy-forest-acwvzvtr`) está
+en el **plan Free**, así que la retención de historial es de **6 horas** y no hay forma de ampliarla sin
+subir de plan (Launch = 7 días, Scale = 30 días). Tampoco hay respaldo lógico alternativo: `pg_dump`
+no está instalado en esta máquina. El respaldo del corte es, por tanto, una **rama restaurada a un
+punto en el tiempo**, y su alcance es de 6 horas.
+
+La restauración se probó de punta a punta con una rama desechable:
+
+1. Se creó una rama desde el 1-dic-2026 a las 22:40 (hora de Bogotá), cuando aún existía una reserva de
+   prueba que después se borró.
+2. En esa rama, `reservations` devolvió **12** filas con la última creada el 2-dic 03:37 UTC; en
+   producción hay **11**. La rama trae, por tanto, una fila que ya no existe: restaura de verdad y no
+   copia el estado actual.
+3. Las tres ramas de prueba se borraron al terminar; el proyecto volvió a tener solo `production`.
+
+Por consola: proyecto → **Branches** → **Create branch** → «Branch data and schema from a past point
+in time» → fecha y hora → **Create**. Ojo: el selector de fecha de la consola puede quedarse en
+«ahora» aunque se teclee otra hora (pasó en las dos primeras pruebas), así que hay que **comprobar el
+punto restaurado** antes de fiarse:
+
+```bash
+curl -sS "https://console.neon.tech/api/v2/projects/curly-dawn-30991154/branches/<branch_id>" \
+  -H "Authorization: Bearer $NEON_API_KEY" | grep -o '"parent_timestamp":"[^"]*"'
+```
+
+Por API el punto se fija explícitamente y no hay ambigüedad:
+
+```bash
+curl -sS -X POST "https://console.neon.tech/api/v2/projects/curly-dawn-30991154/branches" \
+  -H "Authorization: Bearer $NEON_API_KEY" -H "Content-Type: application/json" \
+  -d '{"branch":{"name":"respaldo-t0","parent_id":"br-muddy-forest-acwvzvtr","parent_timestamp":"<AAAA-MM-DDTHH:MM:SSZ>"},"endpoints":[{"type":"read_write"}]}'
+```
+
+La respuesta trae la `connection_uri` de la rama, que sirve para verificar el contenido sin tocar
+producción (`SELECT count(*) FROM reservations`). Al terminar, borrar la rama:
+`DELETE .../branches/<branch_id>`.
+
+**Lo que esto significa para el plan de aborto:** el respaldo cubre un fallo detectado el mismo día del
+corte, no uno descubierto al día siguiente. Si el corte se retrasa, la rama se crea **el mismo día**,
+no antes, y conviene anotar también la hora exacta de T0 (lo pide el checklist de arriba).
 
 ---
 

@@ -359,8 +359,11 @@ mostrador.
 
 **T0 (mañana de bajo tráfico, antes de la primera devolución)**
 
-1. **Respaldo**: punto de restauración / rama de Neon. Si algo sale mal, la base vuelve sin depender
-   de la pasarela.
+1. **Respaldo**: rama de Neon desde el punto en el tiempo de esa misma mañana. Si algo sale mal, la
+   base vuelve sin depender de la pasarela. La ventana es de **6 horas** (plan Free, comprobado el
+   2-dic-2026: una rama al 22:40 devolvió 12 reservas frente a 11 en producción, es decir trae datos
+   ya borrados), así que la rama se crea el día del corte y no antes. Procedimiento en
+   [`CORTE_PLACETOPAY_T0.md`](CORTE_PLACETOPAY_T0.md) §2.1.
 2. **Inventario firmado**: ejecutar de nuevo las consultas de §7 y guardar el resultado con la hora
    exacta de T0. Esa marca es la que separa «token viejo» de «token nuevo».
 3. **Cargar las tres variables juntas** en Production (`P2P_ENV=prod`, `P2P_LOGIN` y
@@ -423,6 +426,11 @@ la ventana, no el servicio.
 **Límite de la reversa:** los tokens creados en producción tampoco existen en el entorno de pruebas.
 Si ya se re-tokenizaron reservas A, revertir las deja sin garantía igual que antes. Por eso el corte
 se hace temprano, con la lista A corta y con la reversa decidida antes de re-tokenizar nada.
+
+**Límite del respaldo:** la ventana de restauración de Neon es de 6 horas (plan Free). Cubre un error
+detectado el mismo día del corte —incluido el caso de restaurar una fila borrada por error— pero no un
+fallo descubierto al día siguiente, que se corrige hacia adelante. Subir de plan amplía la ventana
+(Launch 7 días, Scale 30 días) y es lo único que la cambia.
 
 **Después de re-tokenizar:** no se vuelve atrás; un segundo corte duplicaría el trabajo. Cualquier
 fallo posterior se corrige hacia adelante.
