@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { refreshAll } from '$app/navigation';
+	import { compressImageFile } from '#lib/utils/imageCompression.js';
 
 	interface VehicleData {
 		id: string;
@@ -58,6 +59,11 @@
 	let formImage = $state('');
 	let formFeatures = $state('');
 	let formAvailable = $state(true);
+
+	// Foto: archivo del disco o URL pegada
+	let fileInput = $state<HTMLInputElement>();
+	let processingImage = $state(false);
+	let imageIsDataUrl = $derived(formImage.startsWith('data:'));
 
 	// Contadores
 	let totalVehicles = $derived(vehicles.length);
@@ -139,6 +145,32 @@
 		formAvailable = v.available;
 		errorMessage = '';
 		modalOpen = true;
+	}
+
+	async function handleImageFile(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		// Limpiar el input permite volver a elegir el mismo archivo.
+		input.value = '';
+
+		const esImagen =
+			file.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(file.name);
+		if (!esImagen) {
+			errorMessage = 'El archivo debe ser una imagen JPG, PNG o WebP.';
+			return;
+		}
+
+		processingImage = true;
+		errorMessage = '';
+		try {
+			// 1000 px y 0.7 basta para la tarjeta de la web y evita fotos de varios MB.
+			formImage = await compressImageFile(file, 1000, 0.7);
+		} catch {
+			errorMessage = 'No se pudo procesar la imagen. Intenta con otra foto.';
+		} finally {
+			processingImage = false;
+		}
 	}
 
 	async function toggleAvailability(v: VehicleData) {
@@ -647,26 +679,66 @@
 					</div>
 				</div>
 
-				<!-- Fila 5: URL de Foto + Vista Previa -->
+				<!-- Fila 5: Foto (archivo del disco o URL) -->
 				<div>
 					<label for="form-img" class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">
-						URL de la Foto del Vehículo
+						Foto del Vehículo
 					</label>
 					<div class="flex gap-3">
-						<input
-							id="form-img"
-							type="url"
-							bind:value={formImage}
-							placeholder="https://images.unsplash.com/..."
-							class="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs focus:border-orange-500 focus:outline-none"
-						/>
 						{#if formImage}
 							<img
 								src={formImage}
 								alt="Vista previa"
-								class="w-12 h-9 object-cover rounded-lg border border-slate-700 shrink-0"
+								class="w-20 h-14 object-cover rounded-lg border border-slate-700 shrink-0 bg-slate-950"
 							/>
 						{/if}
+
+						<div class="flex-1 min-w-0 space-y-2">
+							<div class="flex flex-wrap items-center gap-2">
+								<button
+									type="button"
+									onclick={() => fileInput?.click()}
+									disabled={processingImage}
+									class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+								>
+									<i
+										class="fa-solid {processingImage ? 'fa-circle-notch fa-spin' : 'fa-folder-open'}"
+									></i>
+									<span>{processingImage ? 'Procesando...' : 'Elegir del disco'}</span>
+								</button>
+								{#if formImage}
+									<button
+										type="button"
+										onclick={() => (formImage = '')}
+										class="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+									>
+										<i class="fa-solid fa-trash-can"></i>
+										<span>Quitar</span>
+									</button>
+								{/if}
+								<input
+									bind:this={fileInput}
+									type="file"
+									accept="image/png,image/jpeg,image/webp"
+									class="hidden"
+									onchange={handleImageFile}
+								/>
+							</div>
+
+							{#if imageIsDataUrl}
+								<p class="text-[10px] text-emerald-400 font-semibold">
+									Imagen cargada desde el disco (optimizada a WebP).
+								</p>
+							{:else}
+								<input
+									id="form-img"
+									type="text"
+									bind:value={formImage}
+									placeholder="...o pega una URL: https://images.unsplash.com/..."
+									class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs focus:border-orange-500 focus:outline-none"
+								/>
+							{/if}
+						</div>
 					</div>
 				</div>
 
