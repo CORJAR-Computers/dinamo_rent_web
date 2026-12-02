@@ -59,7 +59,10 @@ vi.mock('#lib/server/db.js', () => {
 			}
 		}
 	};
-	return { db };
+	// La otra comprobación de la tarea (padrón de clientes), con el padrón
+	// completo: su comportamiento tiene su propio test.
+	const dbSinPii = { customer: { count: async () => 0 } };
+	return { db, dbSinPii };
 });
 
 const { registrarFalloFeed, estadoFeed, registrarSaludFeed } = await import(
