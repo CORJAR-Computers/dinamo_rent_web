@@ -314,7 +314,8 @@ Cómo se lee:
   reservas que también pasaron por una sesión de pago trae el `requestId` de esa sesión, ajeno al token.
   Que venga vacío no es un fallo.
 - **`request_id_sync` debe coincidir** con el `requestId` anotado en el acta. Si esa fila del `SyncLog`
-  no existe, el retorno no llegó a completarse: la reserva quedó sin token y hay que re-tokenizar (§5).
+  no existe, el retorno no llegó a completarse: la reserva quedó sin token y hay que re-tokenizar (§6). Esa
+  reserva puede no aparecer siquiera en esta consulta, porque sin retorno no se crea la fila en `payments`.
 - **`parece_sandbox` en `true` es una alerta**, no un dato: sandbox devuelve `tokenValidUntil` en
   `2030-12-31`, mientras que en producción debe ser una fecha real de vencimiento.
 - **No seleccionar `token` ni `payload->>'tokenPrefix'`**: son la tarjeta. El `tokenPrefix` son los
@@ -360,7 +361,41 @@ en el acta junto al SHA desplegado y la hora de T0.
 
 ---
 
-## 6. Si el humo falla
+## 6. Reintentar una tokenización
+
+Comprobado en sandbox el 2-dic-2026, sin gastar dinero: **sí se puede abrir una segunda sesión de
+tokenización para la misma reserva**. Cuatro sesiones seguidas sobre la misma reserva —`3975000`,
+`3975001`, `3975002` y `3975005`— devolvieron `200` y un `processUrl` nuevo cada vez. El bloqueo de
+referencias duplicadas durante 24 h que advierte el runbook **no se aplica a las sesiones de
+suscripción**, aunque la referencia sea el código de reserva. **El reintento está disponible.**
+
+Lo que sí existe es una ventana de ambigüedad en la vuelta:
+
+- El retorno identifica la sesión por el `requestId` de la URL y, si no llega, por la **más reciente de
+  los últimos 40 minutos** (`RETURN_WINDOW_MS`).
+- Con **dos sesiones dentro de esa ventana** y un retorno **sin `requestId`**, el sistema no elige:
+  responde `/admin/reservas?token=error&detalle=Hay más de una tokenización reciente para esta reserva…`
+  y **no guarda el token**, aunque la tarjeta se haya registrado en la pasarela. Verificado con las
+  cuatro sesiones vivas en el log.
+- Pasados esos 40 minutos, la sesión vieja deja de contar y el retorno usa la última.
+
+Cómo se reintenta, entonces:
+
+1. **Lo limpio: esperar 40 minutos** desde la sesión fallida y volver a lanzarlo desde el panel. La
+   anterior ya no cuenta y la vuelta es inequívoca.
+2. **Si no se puede esperar**, la sesión se abre igual, pero el retorno puede rechazarse por ambigüedad
+   y la reserva quedará sin token: hay que empezar de nuevo, ya fuera de ventana.
+3. Si el retorno trae `requestId`, la ambigüedad no aplica: ese caso no se ha podido verificar (el
+   navegador de la prueba no tiene sesión de admin, así que el `requestId` no se puede leer del retorno).
+
+Una tokenización fallida **no deja fila en `payments`**: la reserva se queda sin pago asociado hasta que
+el retorno se completa. Por eso la consulta de §4.8 no la muestra; se detecta por el `SyncLog`, con un
+«[Token] Sesión de nueva tokenización iniciada…» que no tiene su pareja «[Token] Tarjeta de garantía
+actualizada…».
+
+---
+
+## 7. Si el humo falla
 
 1. **No** repetir el cobro ni seguir adelante.
 2. Volver a `P2P_ENV=test` con las credenciales de sandbox (las tres juntas) y redesplegar.
@@ -374,7 +409,7 @@ en el acta junto al SHA desplegado y la hora de T0.
 
 ---
 
-## 7. Lo que este documento no hace
+## 8. Lo que este documento no hace
 
 - No ejecuta nada: ni variables, ni redeploy, ni cobros.
 - No imprime secretos, ni los pasa por el chat, ni los versiona; el temporal se borra en §3.7.
