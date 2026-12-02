@@ -196,4 +196,4 @@ El correo no se ve afectado por el rollback porque el `.com` no se toca en este 
 - [ ] URL de notificación en Evertec = `https://www.dinamorentacar.co/api/webhooks/placetopay`
 - [ ] Cron: 401 sin bearer, 200 con bearer
 - [ ] `returnUrl` observado con `https://dinamorentacar.co/...`
-- [ ] URLs de documentación actualizadas a `.co` para web, dejando `.com` solo para correo (pendiente, en un único commit)
+- [x] URLs de documentación actualizadas a `.co` para web, dejando `.com` solo para correo — hecho el 2-dic-2026 (PR #79; ítem cerrado en el PR siguiente): la documentación vigente usa `https://www.dinamorentacar.co`. El `.com` queda solo en las direcciones de correo y en los registros históricos que no se reescriben (`RUNBOOK_CAMBIO_DNS_HOSTINGER_VERCEL.md`, `RUNBOOK_SESION_CERTIFICACION.md`, `docs/evidencias/`, `RESPUESTA_EVERTEC.txt`)
