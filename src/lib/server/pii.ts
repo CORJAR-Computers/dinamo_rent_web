@@ -180,49 +180,6 @@ export function hashEmail(email: string): string {
 }
 
 /**
- * Adopta un cliente heredado (creado antes del cifrado), que guarda el documento
- * en claro y `docNumberHash` en NULL: le rellena el índice ciego para que el
- * `upsert` por hash lo encuentre en su sitio en vez de crear un duplicado.
- *
- * Va por SQL crudo (`$executeRaw`) a propósito. La extensión de esta misma
- * función traduce `where.docNumber` a `docNumberHash`, así que un `updateMany`
- * con el documento en claro no encontraría la fila heredada; y con el cliente
- * sin extensión (`dbSinPii`) habría que mantener una segunda conexión solo para
- * esto. El UPDATE escribe un índice ciego, que no se cifra, y el `where` compara
- * sobre `docNumber` en claro sin pasar por la extensión.
- *
- * Devuelve cuántas filas adoptó (0 si no había heredado para ese documento). Si
- * ya existe otra fila con ese hash —el duplicado que dejó la ventana entre el
- * despliegue y el barrido— se deja la heredada como está y se devuelve 0: el
- * `upsert` seguirá actualizando la canónica y el backfill reportará el conflicto,
- * pero una reserva no falla por un dato heredado.
- */
-export async function adoptarHeredadoSinHash(
-  cliente: {
-    $executeRaw: (
-      consulta: TemplateStringsArray,
-      ...valores: unknown[]
-    ) => Promise<number>;
-  },
-  documento: string,
-): Promise<number> {
-  try {
-    return await cliente.$executeRaw`
-      UPDATE "customers"
-         SET "docNumberHash" = ${hashDocumento(documento)}
-       WHERE "docNumberHash" IS NULL
-         AND "docNumber" = ${documento}
-    `;
-  } catch (error) {
-    // Choque con `customers_docNumberHash_key`: en Prisma llega como P2002 y, al
-    // ir por SQL crudo, como P2010 con el código de Postgres (`23505`).
-    const fallo = error as { code?: string; meta?: { code?: string } };
-    if (fallo.code === "P2002" || fallo.meta?.code === "23505") return 0;
-    throw error;
-  }
-}
-
-/**
  * HMAC con separación de dominio: el mismo valor en dos campos distintos da
  * índices distintos, así que un hash de documento nunca coincide con uno de
  * correo ni sirve para correlacionar campos.
