@@ -170,6 +170,14 @@ el sandbox aprobó una re-tokenización sin cobro y que un cobro con token por
 `482566`, sobre una reserva de prueba que después se eliminó dejando su rastro en
 `SyncLog`.
 
+> **Nota posterior (2-dic-2026).** El acceso administrativo se verificó en producción
+> (`POST https://www.dinamorentacar.co/api/admin/login`) con **HTTP 200** y el mensaje
+> «Sesión iniciada correctamente»; no aparece el 503 de *fail closed*, luego
+> `ADMIN_PASSWORD` y `ADMIN_SECRET` están presentes y son los vigentes. El pendiente 6
+> de §6 queda cerrado en lo que toca al panel: **no fue necesaria la rotación de
+> `ADMIN_PASSWORD` ni de `ADMIN_SECRET`**. La rotación de `SYNC_TOKEN` y `P2P_TRAN_KEY`
+> sigue pendiente del corte de Evertec.
+
 | Firma | Nombre | Cargo | Fecha |
 |---|---|---|---|
 | Por Dinamo | | | |
