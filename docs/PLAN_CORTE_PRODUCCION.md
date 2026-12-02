@@ -40,7 +40,7 @@ El proyecto ya vive en la cuenta de Dinamo (**team `Dinamo-Corjar`, plan pro**) 
 - [ ] **URL de notificación registrada en la cuenta de producción de Evertec**: `https://www.dinamorentacar.co/api/webhooks/placetopay`.
 - [ ] `P2P_ENV=prod` + credenciales productivas: es el propio corte (§4).
 - [x] **Migración de la Fase A aplicada** — ✅ **Verificado el 30-nov-2026:** `npx prisma migrate status` contra la base de producción responde *«Database schema is up to date!»*, con 9 migraciones encontradas (incluidas `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). Deja de ser un paso del día del corte. Enunciado original: «`npx prisma migrate deploy` (migraciones `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). El build de Vercel no migra; sin ella, webhook, sonda, cobro y feed responden 500 al escribir `syncRevision`». Verificación SQL y rollback en [`RUNBOOK_FASE_A_SYNC_ERP.md`](RUNBOOK_FASE_A_SYNC_ERP.md).
-- [x] **`PII_KEY` creada y migración PII aplicada** — ✅ **Hecho el 1-dic-2026:** `PII_KEY` existe en Production y Preview con el mismo valor (tipo Secret), las 11 migraciones están aplicadas en producción y el código está en `main` (PR #49, merge `27e48fb`). **`PII_KEY` rotada ese mismo día**, con la base aún sin filas cifradas: valor nuevo e idéntico en Production y Preview, fijado con `--force` (sin ventana sin variable) estrenado por el deploy de Production `3xqwecl4d` (redeploy de `28eui00yi`); hoy sirve `ltfegwpk9`, el redespliegue por Git del merge de esta documentación (`4d5b5a9`), que también construyó con el valor nuevo. `/` responde 200 y los logs no muestran errores de cifrado (§0.2, paso 1). **Queda el backfill** (`POST /api/admin/pii/cifrar`) hasta `restantes` 0, que exige una sesión de administrador (§0.2).
+- [x] **`PII_KEY` creada y migración PII aplicada** — ✅ **Hecho el 1-dic-2026:** `PII_KEY` existe en Production y Preview con el mismo valor (tipo Secret), las 11 migraciones están aplicadas en producción y el código está en `main` (PR #49, merge `27e48fb`). **`PII_KEY` rotada ese mismo día**, con la base aún sin filas cifradas: valor nuevo e idéntico en Production y Preview, fijado con `--force` (sin ventana sin variable) estrenado por el deploy de Production `3xqwecl4d` (redeploy de `28eui00yi`); cada build posterior de `main` hereda el mismo valor (al redactar esto servía `ltfegwpk9`, el redespliegue por Git de `4d5b5a9`). `/` responde 200 y los logs no muestran errores de cifrado (§0.2, paso 1). **Queda el backfill** (`POST /api/admin/pii/cifrar`) hasta `restantes` 0, que exige una sesión de administrador (§0.2).
 
 ---
 
@@ -70,8 +70,8 @@ Evidencia: [`evidencias/SONDA_PRODUCCION_2026-11-30.txt`](evidencias/SONDA_PRODU
 
 > **Estado: migración aplicada y código desplegado (1-dic-2026).** `PII_KEY` existe en Production y
 > Preview con el mismo valor (tipo Secret, creada y **rotada** con `crypto.randomBytes(32)` —64
-> caracteres hex—, nunca impresa; estrenada por el deploy `3xqwecl4d` y servida hoy por
-> `ltfegwpk9`), las **11 migraciones** están aplicadas en producción (`migrate deploy` aplicó
+> caracteres hex—, nunca impresa; estrenada por el deploy `3xqwecl4d` y heredada por cada build
+> posterior de `main`), las **11 migraciones** están aplicadas en producción (`migrate deploy` aplicó
 > `20261130120000_pii_cifrado` y `20261201120000_reservations_doc_photo_columns`) y el código viaja
 > en `main` desde el merge del **PR #49** (`27e48fb`), servido por el despliegue de Production
 > posterior al merge. **Lo único que falta es el backfill** hasta `restantes` 0 —necesita una sesión
@@ -108,10 +108,10 @@ Las filas existentes quedan con el hash en `NULL` —Postgres admite varios `NUL
    > deja ni un instante el entorno sin variable, a diferencia de `env rm` + `env add` (si el segundo
    > falla, el despliegue queda sin clave y el valor anterior no es recuperable). Lo estrena el deploy
    > de Production `3xqwecl4d` (redeploy de `28eui00yi`). Ojo con la distinción: **`3xqwecl4d` es el
-   > que estrena la clave**, no necesariamente el que sirve el dominio. Cualquier despliegue posterior
-   > —hoy `ltfegwpk9`, el redespliegue por Git del merge de esta misma documentación (`4d5b5a9`)—
-   > construye con el mismo valor, porque la variable vive en el entorno y se resuelve en cada build.
-   > Con `ltfegwpk9`: `/` responde **200** y los logs de runtime no
+   > que estrena la clave**, no el que sirve el dominio: ese es siempre el último build de `main`, y
+   > ninguno queda atado a un valor propio —la variable vive en el entorno y se resuelve en cada build,
+   > así que todo despliegue posterior hereda la misma clave—. Al redactar esto servía `ltfegwpk9`, el
+   > redespliegue por Git de `4d5b5a9`; con él, `/` responde **200** y los logs de runtime no
    > muestran errores de `PII_KEY` ni de cifrado. El valor se volcó a un archivo temporal **fuera del
    > repositorio** para copiarlo al gestor de secretos del comercio. **Después del backfill la clave no
    > se vuelve a tocar**: la rotación era gratis solo porque no había nada cifrado.
@@ -221,7 +221,7 @@ del corte anota la fecha y el SHA con el que se retiró.
 **Marcha atrás.** El DDL no se revierte con `prisma migrate resolve`. Antes del backfill un build
 anterior todavía lee las filas viejas en claro; después, revertir mostraría `enc:v1:…` en pantalla y
 volvería a escribir documentos sin hash, así que **se corrige hacia adelante**. `PII_KEY` no se rota
-por prolijidad: cambiarla deja ilegible todo lo cifrado (GCM no guarda la clave) —se rotó una sola vez, el 1-dic-2026, cuando aún había 0 filas cifradas, y esa rotación la estrenó el deploy `3xqwecl4d`, ya superado por `ltfegwpk9`, que solo aporta documentación—. Se guarda una copia
+por prolijidad: cambiarla deja ilegible todo lo cifrado (GCM no guarda la clave) —se rotó una sola vez, el 1-dic-2026, cuando aún había 0 filas cifradas, y esa rotación la estrenó el deploy `3xqwecl4d` y la heredan todos los builds posteriores de `main`—. Se guarda una copia
 en el gestor de secretos del comercio el mismo día que se crea, y el registro del corte anota la hora
 de la migración, `restantes: 0` en ambas tablas y el SHA desplegado.
 
