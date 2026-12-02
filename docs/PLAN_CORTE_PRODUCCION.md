@@ -21,7 +21,7 @@ re-tokenización y prueba de dinero real, no como un redeploy.
 
 ---
 
-> **Actualizado el 30-nov-2026:** §0.1 y §0.1.1 recogen lo verificado contra el despliegue real (migraciones al día, despliegue automático desde `main`, dos crons en `vercel.json`, correo enviado a Evertec). Lo único que sigue bloqueando el corte son las credenciales productivas y el registro de la URL de notificación en la cuenta de producción de Evertec. **Actualizado el 1-dic-2026:** la programación diaria de la sonda (`0 8 * * *`) quedó desplegada en Production con el PR #40 (merge `5186dd2`, servido por el deploy `kxy5h93hf`; el alias de `www` y el host de los crons son hoy `hlq3oc44l`, PR #41); la evidencia posterior al despliegue se captura tras el barrido del 2-dic a las 08:00 UTC.
+> **Actualizado el 30-nov-2026:** §0.1 y §0.1.1 recogen lo verificado contra el despliegue real (migraciones al día, despliegue automático desde `main`, dos crons en `vercel.json`, correo enviado a Evertec). Lo único que sigue bloqueando el corte son las credenciales productivas y el registro de la URL de notificación en la cuenta de producción de Evertec. **Actualizado el 1-dic-2026:** la programación diaria de la sonda (`0 8 * * *`) quedó desplegada en Production con el PR #40 (merge `5186dd2`, servido por el deploy `kxy5h93hf`; el alias de `www` y el host de los crons son hoy `hlq3oc44l`, PR #41); la evidencia posterior al despliegue se captura tras el barrido del 2-dic a las 08:00 UTC. **Actualizado el 2-dic-2026:** el backfill PII corrió completo —10/10 clientes y 11/11 reservas escritas, 0 conflictos, `restantes` 0 en ambas tablas— y `PII_KEY` queda congelada (§0.2).
 
 ## 0.1 Traspaso de cuenta y dominio (27-nov-2026)
 
@@ -40,7 +40,7 @@ El proyecto ya vive en la cuenta de Dinamo (**team `Dinamo-Corjar`, plan pro**) 
 - [ ] **URL de notificación registrada en la cuenta de producción de Evertec**: `https://www.dinamorentacar.co/api/webhooks/placetopay`.
 - [ ] `P2P_ENV=prod` + credenciales productivas: es el propio corte (§4).
 - [x] **Migración de la Fase A aplicada** — ✅ **Verificado el 30-nov-2026:** `npx prisma migrate status` contra la base de producción responde *«Database schema is up to date!»*, con 9 migraciones encontradas (incluidas `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). Deja de ser un paso del día del corte. Enunciado original: «`npx prisma migrate deploy` (migraciones `20261128120000_sync_revision_cursor` y `20261129120000_sync_feed_health`). El build de Vercel no migra; sin ella, webhook, sonda, cobro y feed responden 500 al escribir `syncRevision`». Verificación SQL y rollback en [`RUNBOOK_FASE_A_SYNC_ERP.md`](RUNBOOK_FASE_A_SYNC_ERP.md).
-- [x] **`PII_KEY` creada y migración PII aplicada** — ✅ **Hecho el 1-dic-2026:** `PII_KEY` existe en Production y Preview con el mismo valor (tipo Secret), las 11 migraciones están aplicadas en producción y el código está en `main` (PR #49, merge `27e48fb`). **`PII_KEY` rotada ese mismo día**, con la base aún sin filas cifradas: valor nuevo e idéntico en Production y Preview, fijado con `--force` (sin ventana sin variable) estrenado por el deploy de Production `3xqwecl4d` (redeploy de `28eui00yi`); cada build posterior de `main` hereda el mismo valor (al redactar esto servía `ltfegwpk9`, el redespliegue por Git de `4d5b5a9`). `/` responde 200 y los logs no muestran errores de cifrado (§0.2, paso 1). **Queda el backfill** (`POST /api/admin/pii/cifrar`) hasta `restantes` 0, que exige una sesión de administrador (§0.2).
+- [x] **`PII_KEY` creada y migración PII aplicada** — ✅ **Hecho el 1-dic-2026:** `PII_KEY` existe en Production y Preview con el mismo valor (tipo Secret), las 11 migraciones están aplicadas en producción y el código está en `main` (PR #49, merge `27e48fb`). **`PII_KEY` rotada ese mismo día**, con la base aún sin filas cifradas: valor nuevo e idéntico en Production y Preview, fijado con `--force` (sin ventana sin variable) estrenado por el deploy de Production `3xqwecl4d` (redeploy de `28eui00yi`); cada build posterior de `main` hereda el mismo valor (al redactar esto servía `ltfegwpk9`, el redespliegue por Git de `4d5b5a9`). `/` responde 200 y los logs no muestran errores de cifrado (§0.2, paso 1). **Backfill ejecutado el 2-dic-2026:** una vuelta con `?lote=500` dejó 10/10 clientes y 11/11 reservas escritas, `restantes` 0 y 0 conflictos, y la comprobación de solo lectura sobre `DIRECT_URL` confirmó 0 campos en claro. `PII_KEY` queda congelada (§0.2).
 
 ---
 
@@ -74,8 +74,8 @@ Evidencia: [`evidencias/SONDA_PRODUCCION_2026-11-30.txt`](evidencias/SONDA_PRODU
 > posterior de `main`), las **11 migraciones** están aplicadas en producción (`migrate deploy` aplicó
 > `20261130120000_pii_cifrado` y `20261201120000_reservations_doc_photo_columns`) y el código viaja
 > en `main` desde el merge del **PR #49** (`27e48fb`), servido por el despliegue de Production
-> posterior al merge. **Lo único que falta es el backfill** hasta `restantes` 0 —necesita una sesión
-> de administrador— y, días después, retirar la adopción del heredado.
+> posterior al merge. **Backfill ejecutado el 2-dic-2026** (`restantes` 0 en ambas tablas, sin conflictos); lo que queda es, días después, retirar la adopción del heredado. Registro de cuando se redactó: «solo faltaba el backfill hasta `restantes` 0 —necesitaba una sesión
+> de administrador—».
 >
 > Enunciado original, conservado como registro: «La migración viaja en la rama
 > `fix/sync-revision-gaps`; la base de producción tiene 9 migraciones aplicadas y la rama lleva dos
@@ -135,13 +135,13 @@ Las filas existentes quedan con el hash en `NULL` —Postgres admite varios `NUL
    administrador (`dinamo_admin_session`); primero `?dryRun=true` para ver el volumen y después
    `?lote=500`, repitiendo hasta que `clientes.restantes` y `reservas.restantes` sean 0. Es
    idempotente (una fila está pendiente mientras alguna columna personal siga en claro) y solo
-   responde `POST`: sin sesión devuelve 401.
+   responde `POST`: sin sesión devuelve 401. **Ejecutado el 2-dic-2026:** `?dryRun=true` devolvió `pendientesAntes` 10 (clientes) y 11 (reservas) con `escritos` 0, como corresponde; después, con `?lote=500`, una sola vuelta escribió 10/10 y 11/11 con `restantes` 0 y `conflictos` 0 en las dos tablas.
 
 5. **Retirar la adopción del heredado** (días después, no en esta ventana). Es un puente, no algo
    permanente: mientras siga, cada reserva y cada cliente sincronizado pagan un `UPDATE` que ya no
    encuentra nada que adoptar. Cuándo y cómo, en «Retirar la adopción del heredado», más abajo.
 
-> ⚠️ **El backfill sigue siendo obligatorio.** `POST /api/reservations` y
+> ⚠️ **Por qué el backfill era obligatorio** (cumplido el 2-dic-2026). `POST /api/reservations` y
 > `POST /api/sync/customers` buscan al cliente por `docNumberHash`, y una fila antigua lo tiene en
 > `NULL`. Para que eso no parta el maestro en dos, las dos rutas adoptan primero al heredado:
 > `adoptarHeredadoSinHash` compara el `docNumber` en claro y le rellena el índice ciego. Aun así el
@@ -150,7 +150,7 @@ Las filas existentes quedan con el hash en `NULL` —Postgres admite varios `NUL
 > duplicado que ya exista no se fusiona —la adopción devuelve 0 y el backfill reporta el
 > conflicto—.
 >
-> Las dos rutas dejan de adoptar en cuanto el barrido termina de verdad: ver «Retirar la adopción
+> **Cumplido:** el barrido terminó el 2-dic-2026 con `restantes` 0, así que la adopción ya no encuentra nada que rellenar y solo queda retirarla. Las dos rutas dejan de adoptar en cuanto el barrido termina de verdad: ver «Retirar la adopción
 > del heredado», más abajo.
 
 **Comprobación** (solo lectura, sin datos personales):
@@ -170,7 +170,7 @@ no se le pidió cédula) **no tiene índice ciego y nunca lo tendrá**, porque `
 inventa un hash sobre una cadena vacía. Sin ese filtro el contador nunca llega a 0 y parece
 que el barrido no terminó. Lo mismo vale para `customerEmailHash` y `customerIdNumberHash`
 cuando la columna está vacía. Comprobado en el ensayo del 1-dic-2026 contra Postgres local:
-3 clientes migrados, `restantes` 0 y, sin el filtro, `sin_hash` en 1 por la fila sin cédula.
+3 clientes migrados, `restantes` 0 y, sin el filtro, `sin_hash` en 1 por la fila sin cédula. **Verificado en producción el 2-dic-2026** con un script `pg` temporal de solo lectura sobre `DIRECT_URL`, borrado al terminar (no imprimió la cadena de conexión ni datos personales): `customers` 10 filas, 10 con `docNumber` cifrado, **0 en claro y 0 sin hash**; `reservations` 11 filas, 11 con `customerEmail` cifrado, **0 en claro** y **0 sin hash** en email y cédula; 0 filas pendientes por el criterio del propio endpoint en ambas tablas. Las 21 filas existentes quedaron cifradas con la clave nueva.
 
 **Retirar la adopción del heredado** (`adoptarHeredadoSinHash`). Es un puente, no un accesorio
 permanente. Esta misma migración retira el índice de `customers.docNumber`, así que el `UPDATE …
@@ -179,7 +179,7 @@ cliente sincronizado no tiene índice que lo acote: recorre `customers` entera, 
 en el camino caliente, para no escribir nada. Su trabajo lo hereda el backfill: mientras alguna fila
 siga sin índice ciego, la vía de arreglo es volver a correrlo.
 
-*Cuándo.* Cuando la comprobación previa dé 0 y siga dando 0 tras un ciclo completo de escrituras —al
+*Cuándo.* La comprobación ya da 0 en producción (2-dic-2026); falta sostenerlo tras un ciclo completo de escrituras —al
 menos un barrido del ERP (`POST /api/sync/customers`) y unos días de reservas—. **`restantes: 0` del
 backfill no basta**: ese contador descuenta los choques de `customers_docNumberHash_key` (van en
 `conflictos`, aparte), así que puede haber filas con el hash en NULL y `restantes` en 0.
