@@ -269,6 +269,57 @@ El cobro, el reverso y la re-tokenización de la lista A son operativos y no for
 
 ---
 
+**4.8 Cómo se audita que el token es de producción**
+
+La fila del pago **no guarda el `requestId` de la tokenización**: en una tokenización pura queda en `NULL`
+aunque la sesión exista (comprobado en el ensayo del 2-dic-2026: pago `ACTIVO`, `visa` `0008`, sin
+`requestId` en la fila), y cuando la reserva además pasó por una sesión de pago, el campo contiene el
+`requestId` de **esa** sesión, no el de la tokenización. En ninguno de los dos casos sirve como rastro del
+token. El rastro está en otros dos sitios, y el acta necesita los dos:
+
+1. **`updatedAt` del pago**, posterior a la hora exacta de T0.
+2. **El `requestId` del `SyncLog`**, en el `payload` de la fila «[Token] Tarjeta de garantía
+   actualizada…». Lo más fiable, de todos modos, es **anotarlo a mano en el acta** al lanzar cada
+   sesión: el `processUrl` sale del modal y el log se escribe recién al volver del checkout, así que un
+   retorno fallido deja el log sin escribir.
+
+Consulta de auditoría (solo lectura, con la hora de T0 en el filtro):
+
+```sql
+SELECT r.code,
+       p."tokenStatus",
+       p."tokenValidUntil",
+       p."cardBrand",
+       p."cardLast4",
+       p."updatedAt",
+       p."p2pRequestId"                      AS request_id_en_fila,  -- no sirve de rastro
+       (SELECT l.payload->>'requestId'
+          FROM sync_logs l
+         WHERE l."entity" = 'PAYMENT'
+           AND l."entityId" = p.id
+           AND l.message LIKE '[Token] Tarjeta de garantía actualizada%'
+         ORDER BY l."createdAt" DESC
+         LIMIT 1)                            AS request_id_sync,
+       (p."tokenValidUntil" = '2030-12-31')  AS parece_sandbox
+  FROM reservations r
+  JOIN payments p ON p."reservationId" = r.id
+ WHERE p.token IS NOT NULL
+   AND p."updatedAt" >= TIMESTAMPTZ 'AAAA-MM-DD HH:MM'   -- hora exacta de T0
+ ORDER BY p."updatedAt" DESC;
+```
+
+Cómo se lee:
+
+- **`request_id_en_fila` no sirve para nada del acta**: en la tokenización pura es `NULL`, y en las
+  reservas que también pasaron por una sesión de pago trae el `requestId` de esa sesión, ajeno al token.
+  Que venga vacío no es un fallo.
+- **`request_id_sync` debe coincidir** con el `requestId` anotado en el acta. Si esa fila del `SyncLog`
+  no existe, el retorno no llegó a completarse: la reserva quedó sin token y hay que re-tokenizar (§5).
+- **`parece_sandbox` en `true` es una alerta**, no un dato: sandbox devuelve `tokenValidUntil` en
+  `2030-12-31`, mientras que en producción debe ser una fecha real de vencimiento.
+- **No seleccionar `token` ni `payload->>'tokenPrefix'`**: son la tarjeta. El `tokenPrefix` son los
+  ocho primeros caracteres del token y no hace falta para nada del acta.
+
 ## 5. Reservas A sin respuesta del cliente
 
 La re-tokenización exige que el cliente vuelva a introducir su tarjeta: no se puede hacer por él, y un
