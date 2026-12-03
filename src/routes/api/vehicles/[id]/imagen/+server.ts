@@ -19,6 +19,12 @@ import {
  * `image` se sirve directo desde la fuente, como antes.
  */
 
+// `s-maxage` es lo que mete la respuesta de la Function en la caché del CDN de
+// Vercel (`max-age` solo no basta); `stale-while-revalidate` le deja servir la
+// foto vieja mientras revalida. Vercel consume esas dos directivas y las quita
+// antes de entregar la respuesta, así que en producción el cliente ve
+// `public, max-age=31536000, immutable`: es lo esperado, no un fallo. No
+// «arreglar» la constante quitándolas, que dejaría el endpoint sin caché de CDN.
 const CACHE_INMUTABLE =
 	'public, max-age=31536000, s-maxage=31536000, stale-while-revalidate=86400, immutable';
 
