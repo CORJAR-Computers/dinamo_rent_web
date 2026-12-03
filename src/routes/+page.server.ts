@@ -1,5 +1,6 @@
 import type { PageServerLoad } from './$types';
 import { prisma } from '#lib/server/db.js';
+import { urlFotoVehiculo } from '#lib/server/imageData.js';
 import { FLEET_DATABASE, type Vehicle } from '#lib/data/fleet.js';
 
 function mapPrismaVehicle(v: {
@@ -53,7 +54,7 @@ function mapPrismaVehicle(v: {
 		plate: v.plate || '',
 		// Una foto heredada como data URL no debe viajar en el HTML: el endpoint la
 		// sirve desde la base (`/api/vehicles/[id]/imagen`).
-		image: v.image.startsWith('data:') ? `/api/vehicles/${v.id}/imagen` : v.image,
+		image: v.image.startsWith('data:') ? urlFotoVehiculo(v.id) : v.image,
 		features: v.features && v.features.length ? v.features : ['Aire Acondicionado', 'Bluetooth']
 	};
 }

@@ -1,26 +1,26 @@
 import { createHash } from 'node:crypto';
 
 /**
- * imageData.ts — Validación de las imágenes que llegan en data URL.
+ * imageData.ts — Imágenes de la web: data URL, rutas locales y foto de flota.
  *
  * La web comprime cédula, licencia y firma a WebP/JPEG en el navegador
  * (`utils/imageCompression.ts`) y el servidor guardaba la cadena tal cual: cabía
  * cualquier cosa, incluido contenido que no es una imagen o una imagen de
  * megabytes. Aquí se acota el tipo y el tamaño antes de escribir en la base.
  *
- * Para la foto de un vehículo se añade la decodificación a bytes: los píxeles ya
- * no se guardan en `vehicles.image` (una columna de texto que la home repetía en
- * el HTML), sino en la tabla `vehicle_photos`; la columna queda con la URL del
- * endpoint que los sirve (`/api/vehicles/<id>/imagen?v=<hash>`).
+ * Para la foto de un vehículo se decodifica a bytes: los píxeles no viven en
+ * `vehicles.image` (una columna de texto que la home repetía en el HTML), sino en
+ * la tabla `vehicle_photos`; la columna queda con la URL del endpoint que los
+ * sirve (`/api/vehicles/<id>/imagen?v=<hash>`).
  */
 
 /** Tipos que produce el compresor del navegador, más PNG por compatibilidad. */
 const MIME_PERMITIDOS = ['image/jpeg', 'image/png', 'image/webp'];
 
 /**
- * Tope del data URL completo (~1,5 MB de base64). El compresor deja las fotos
- * muy por debajo (1280 px, calidad 0,75), así que no rechaza nada legítimo y
- * evita que una petición infle la base.
+ * Tope del data URL completo de una reserva (~1,5 MB de base64). El compresor
+ * deja las fotos muy por debajo (1280 px, calidad 0,75), así que no rechaza nada
+ * legítimo y evita que una petición infle la base.
  */
 const MAX_DATA_URL_CHARS = 2_000_000;
 
@@ -30,6 +30,13 @@ const MAX_DATA_URL_CHARS = 2_000_000;
  * cargadas a mano sin permitir que una petición llene la base.
  */
 export const MAX_BYTES_FOTO_VEHICULO = 400 * 1024;
+
+/**
+ * Tope para una foto heredada, todavía como data URL en `vehicles.image`: se
+ * guardó cuando no había límite propio, así que solo se acota a lo que ya
+ * aceptaba la validación general.
+ */
+const MAX_BYTES_FOTO_HEREDADA = 2_000_000;
 
 /** Foto ya decodificada, lista para guardarse en `vehicle_photos`. */
 export interface FotoVehiculo {
@@ -51,8 +58,8 @@ const RUTA_LOCAL_IMAGEN = /^\/(?!\/)[\w./%+-]+\.(jpe?g|png|webp)$/i;
 
 /**
  * URL del endpoint que sirve la foto guardada en la base. Se acepta como valor
- * de `vehicle.image` para que editar un vehículo sin cambiar la foto no falle:
- * el panel devuelve la misma URL que guardó el servidor.
+ * de `vehicle.image` porque es la URL que el servidor guardó: el panel la
+ * reenvía tal cual al editar un vehículo y no hay que volver a escribirla.
  */
 const URL_FOTO_VEHICULO = /^\/api\/vehicles\/[A-Za-z0-9_-]+\/imagen(?:\?v=[a-f0-9]{1,16})?$/;
 
@@ -75,7 +82,7 @@ export function urlFotoVehiculo(vehicleId: string, hash?: string): string {
  * lo escribe el navegador (o cualquiera que llame a la API), así que la única
  * fuente fiable es la firma del archivo.
  */
-export function tipoImagenPorBytes(bytes: Uint8Array): string | null {
+function tipoImagenPorBytes(bytes: Uint8Array): string | null {
 	if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
 		return 'image/jpeg';
 	}
@@ -111,7 +118,8 @@ export function tipoImagenPorBytes(bytes: Uint8Array): string | null {
 
 /**
  * Decodifica un data URL de imagen y comprueba el tipo real y el tamaño de los
- * bytes. El data URL ya debe haber pasado `validarImagenDataUrl`.
+ * bytes. Es la única validación que necesita una foto: la firma del archivo es
+ * más estricta que la lista de MIME que declara el cliente.
  */
 export function decodificarImagenDataUrl(
 	valor: string,
@@ -123,13 +131,17 @@ export function decodificarImagenDataUrl(
 		return { foto: null, error: `${campo} debe ser una imagen JPEG, PNG o WebP en base64.` };
 	}
 
+	const tamanoExcesivo = {
+		foto: null,
+		error: `${campo} supera el tamaño máximo permitido (${Math.round(maxBytes / 1024)} KB).`
+	};
+
+	// Base64 ocupa 4 caracteres por cada 3 bytes: se corta antes de decodificar
+	// para no cargar en memoria un cuerpo enorme que igual se va a rechazar.
+	if (base64.length > Math.ceil((maxBytes * 4) / 3) + 4) return tamanoExcesivo;
+
 	const bytes = new Uint8Array(Buffer.from(base64, 'base64'));
-	if (bytes.length > maxBytes) {
-		return {
-			foto: null,
-			error: `${campo} supera el tamaño máximo permitido (${Math.round(maxBytes / 1024)} KB).`
-		};
-	}
+	if (bytes.length > maxBytes) return tamanoExcesivo;
 
 	const contentType = tipoImagenPorBytes(bytes);
 	if (!contentType) {
@@ -149,6 +161,8 @@ export function hashFoto(bytes: Uint8Array): string {
  *
  * Acepta lo que produce el navegador (`data:image/(webp|jpeg|png);base64,…`) y
  * rechaza el resto: otro MIME, texto que no es base64 o un tamaño desmedido.
+ * La usan las fotos de una reserva; la foto de flota pasa por
+ * `decodificarImagenDataUrl` para quedarse con los bytes.
  */
 export function validarImagenDataUrl(valor: unknown, campo: string): ImagenValidada {
 	if (valor === undefined || valor === null) return { valor: null };
@@ -177,8 +191,8 @@ export function validarImagenDataUrl(valor: unknown, campo: string): ImagenValid
  * A diferencia de las fotos de una reserva, esta se muestra en la web pública y
  * admite una URL externa, así que se aceptan cuatro formas:
  *  - `https://…` (Unsplash y similares),
- *  - una imagen en data URL JPEG/PNG/WebP con el tope de tamaño de la flota, que
- *    el llamador guarda en `vehicle_photos` (se devuelve en `foto`),
+ *  - una imagen en data URL JPEG/PNG/WebP con el tope de la flota, que el
+ *    llamador guarda en `vehicle_photos` (se devuelve en `foto`),
  *  - una ruta local de imagen (`/images/flota/onix.jpg`), que es lo que usan
  *    los vehículos del seed; sin esto, editar cualquiera de ellos daría 400,
  *  - la URL del endpoint de fotos de la propia app, que el panel reenvía al
@@ -197,13 +211,10 @@ export function validarImagenVehiculo(valor: unknown, campo = 'image'): ImagenVa
 	if (limpio === '') return { valor: null };
 
 	if (limpio.startsWith('data:')) {
-		const dataUrl = validarImagenDataUrl(limpio, campo);
-		if (!dataUrl.valor) return dataUrl;
-
-		const decodificada = decodificarImagenDataUrl(dataUrl.valor, MAX_BYTES_FOTO_VEHICULO, campo);
+		const decodificada = decodificarImagenDataUrl(limpio, MAX_BYTES_FOTO_VEHICULO, campo);
 		if (!decodificada.foto) return { valor: null, error: decodificada.error };
 
-		return { valor: dataUrl.valor, foto: decodificada.foto };
+		return { valor: limpio, foto: decodificada.foto };
 	}
 
 	// Foto ya guardada por la propia app: se deja como está.
@@ -229,4 +240,53 @@ export function validarImagenVehiculo(valor: unknown, campo = 'image'): ImagenVa
 	}
 
 	return { valor: limpio };
+}
+
+/** Lo que la base tiene de la foto de un vehículo. */
+export interface DatosFotoVehiculo {
+	image: string;
+	photo: { data: Uint8Array; contentType: string } | null;
+}
+
+/**
+ * Foto que debe responder `/api/vehicles/[id]/imagen`: la guardada en
+ * `vehicle_photos` o, en vehículos anteriores a la migración, la que aún vive
+ * como data URL en la columna. `null` cuando no hay nada que servir.
+ */
+export function resolverFotoVehiculo(datos: DatosFotoVehiculo): FotoVehiculo | null {
+	if (datos.photo) {
+		return {
+			bytes: new Uint8Array(datos.photo.data),
+			contentType: datos.photo.contentType
+		};
+	}
+
+	if (!datos.image.startsWith('data:')) return null;
+
+	return decodificarImagenDataUrl(datos.image, MAX_BYTES_FOTO_HEREDADA, 'image').foto;
+}
+
+/** Qué hacer con `vehicles.image` cuando el panel manda una foto. */
+export type AccionFoto =
+	/** Foto nueva del disco: guardar los bytes y apuntar `image` al endpoint. */
+	| { tipo: 'guardar'; foto: FotoVehiculo }
+	/** El panel reenvía nuestra propia URL: la columna se queda como está. */
+	| { tipo: 'mantener' }
+	/** URL externa, ruta del repo o campo vacío: escribirla y borrar los bytes. */
+	| { tipo: 'reemplazar'; image: string };
+
+/**
+ * Decide qué hacer con la foto de un vehículo a partir de la imagen validada.
+ *
+ * `mantener` es el caso de editar sin cambiar la foto: si se reescribiera la
+ * columna con nuestra URL, un vehículo que aún guarda su foto como data URL
+ * perdería la imagen, porque nadie habría copiado esos bytes a `vehicle_photos`.
+ */
+export function decidirAccionFoto(
+	imagen: { valor: string | null; foto?: FotoVehiculo },
+	porDefecto: string
+): AccionFoto {
+	if (imagen.foto) return { tipo: 'guardar', foto: imagen.foto };
+	if (imagen.valor && esUrlFotoVehiculo(imagen.valor)) return { tipo: 'mantener' };
+	return { tipo: 'reemplazar', image: imagen.valor ?? porDefecto };
 }

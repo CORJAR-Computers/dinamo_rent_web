@@ -71,7 +71,7 @@ describe('validarImagenVehiculo — foto de la flota', () => {
 		const resultado = validarImagenVehiculo(`data:image/png;base64,${'A'.repeat(2_000_000)}`);
 
 		expect(resultado.valor).toBeNull();
-		expect(String(resultado.error)).toContain('1,5 MB');
+		expect(String(resultado.error)).toContain('400 KB');
 	});
 
 	it('rechaza rutas que no son una imagen local de la app', () => {
