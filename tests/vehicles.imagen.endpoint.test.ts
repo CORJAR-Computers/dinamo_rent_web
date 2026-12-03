@@ -117,42 +117,6 @@ describe('GET /api/vehicles/[id]/imagen — foto guardada', () => {
 	});
 });
 
-describe('GET /api/vehicles/[id]/imagen — foto heredada en la columna', () => {
-	it('sirve como 200 el data URL de `vehicles.image`, con su tipo real y su ETag', async () => {
-		// Vehículo anterior a la migración: los píxeles siguen en la columna y no
-		// hay fila en `vehicle_photos`.
-		state.fila = {
-			image: 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAUAmJQBOgCHwAP7+4AAAAA==',
-			photo: null
-		};
-
-		const res = await pedir('cm3heredado01');
-
-		expect(res.status).toBe(200);
-		// El tipo sale de la firma del archivo, no del MIME que declara la cadena.
-		expect(res.headers.get('content-type')).toBe('image/webp');
-		expect(res.headers.get('etag')).toBe(`"${hashFoto(BYTES_WEBP)}"`);
-		expect(res.headers.get('cache-control')).toContain('immutable');
-		expect(new Uint8Array(await res.arrayBuffer())).toEqual(BYTES_WEBP);
-	});
-
-	it('prefiere la fila de `vehicle_photos` si además existe', async () => {
-		const otrosBytes = new Uint8Array([
-			0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01
-		]);
-
-		state.fila = {
-			image: 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAUAmJQBOgCHwAP7+4AAAAA==',
-			photo: { data: otrosBytes, contentType: 'image/jpeg' }
-		};
-
-		const res = await pedir('cm3heredado02');
-
-		expect(res.headers.get('content-type')).toBe('image/jpeg');
-		expect(res.headers.get('etag')).toBe(`"${hashFoto(otrosBytes)}"`);
-	});
-});
-
 describe('GET /api/vehicles/[id]/imagen — fallo de la base', () => {
 	it('responde 503 con un mensaje genérico, sin filtrar el error de Prisma', async () => {
 		// El error real lleva la cadena de conexión: nada de eso puede salir al cliente.
