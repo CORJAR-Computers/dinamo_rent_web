@@ -321,7 +321,10 @@ async function checkCheckout() {
     /* host queda vacío */
   }
 
+  let hostEnProduccion = false;
+
   if (host === HOST_ESPERADO) {
+    hostEnProduccion = true;
     pass(ETIQUETA_CHECKOUT, `processUrl en ${host}`);
   } else if (host === HOST_PROHIBIDO) {
     fail(
@@ -337,7 +340,9 @@ async function checkCheckout() {
   // El aviso «Modo de pruebas / No habrá afectación monetaria» lo pinta el checkout
   // de PlacetoPay, así que el sentido depende del modo: en sandbox debe estar, y en
   // producción su presencia es un ROJO (esa cuenta o ese host no son de producción).
-  // Si es una SPA, el HTML servido no lo trae: en test la ausencia no prueba nada.
+  // Si es una SPA, el HTML servido no lo trae, y su ausencia no prueba nada: en test
+  // es OMITIDO, y en producción también cuando el host ya delató que es sandbox, para
+  // no dar un VERDE de tranquilidad sobre una sesión que no es la del corte.
   const checkout = await request(processUrl, {}, 20000);
   const avisoDePruebas = /afectaci[oó]n monetaria|modo de pruebas/i.test(checkout.text);
 
@@ -345,6 +350,11 @@ async function checkCheckout() {
     skip(ETIQUETA_AVISO, `el checkout respondió ${checkout.status}; ábrelo a mano`);
   } else if (MODO === 'prod' && avisoDePruebas) {
     fail(ETIQUETA_AVISO, 'el checkout muestra el aviso de pruebas: esa sesión no es de producción');
+  } else if (MODO === 'prod' && !hostEnProduccion) {
+    skip(
+      ETIQUETA_AVISO,
+      `el host del processUrl (${host || 'desconocido'}) no es ${HOST_ESPERADO}: su ausencia no prueba nada`
+    );
   } else if (MODO === 'prod') {
     pass(ETIQUETA_AVISO, 'el HTML no trae el aviso de pruebas');
   } else if (avisoDePruebas) {
@@ -514,8 +524,9 @@ function printReport() {
   if (MODO === 'prod') {
     console.log(
       'En producción el aviso de pruebas solo se puede comprobar si el checkout sirve\n' +
-        'HTML: su ausencia no prueba nada, el host sí. El cobro mínimo real sigue siendo\n' +
-        'un paso manual (§5 del plan).'
+        'HTML: su ausencia no prueba nada, el host sí —y si el host no es el esperado la\n' +
+        'comprobación queda omitida, no en verde—. El cobro mínimo real sigue siendo un\n' +
+        'paso manual (§5 del plan).'
     );
   }
 
