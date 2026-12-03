@@ -23,6 +23,13 @@
 export const MAX_EDAD_NOTIFICACION_H = 24;
 export const MAX_EDAD_NOTIFICACION_MS = MAX_EDAD_NOTIFICACION_H * 60 * 60 * 1000;
 
+/**
+ * Cómo se describe la ventana mirada cuando no aparece ninguna notificación.
+ * El preflight la sobrescribe con la que pide de verdad (`solo=webhook`), para
+ * que el OMITIDO diga qué se miró y no qué se solía mirar.
+ */
+export const VENTANA_POR_DEFECTO = 'las últimas 10 líneas de SyncLog';
+
 /** Qué hacer cuando no hay evidencia fresca; es lo mismo en las dos ramas que lo dicen. */
 export const SIN_EVIDENCIA_WEBHOOK =
   'paga una sesión nueva o pide reenvío (runbook §4, «Notificación entrante real»)';
@@ -110,20 +117,21 @@ export function decidirAviso({ status, html, modo, host, hostEnProduccion }) {
  * Evidencia de que Evertec llamó a nuestro webhook: la línea `[Webhook Evertec]` más
  * reciente de `SyncLog`, que `/api/sync` devuelve de la más nueva a la más vieja.
  *
- * Estar entre las últimas 10 no basta para darla por buena, porque diez movimientos del
- * panel pueden dejarla ahí durante días y el verde diría que Evertec está llamando cuando
- * no ha llamado nadie: tiene que haber llegado dentro del límite de antigüedad.
+ * El preflight pide esa ventana ya filtrada por el servidor (`?recent=10&solo=webhook`):
+ * con la actividad del panel, diez filas cualesquiera no contenían notificaciones y la
+ * comprobación salía OMITIDO por falta de muestras, no de evidencia. Aun así, estar en
+ * la ventana no basta: tiene que haber llegado dentro del límite de antigüedad.
  *
- * @param {{ recientes: Array<Record<string, any>>, ahora?: number }} datos
+ * @param {{ recientes: Array<Record<string, any>>, ahora?: number, ventana?: string }} datos
  * @returns {Decision}
  */
-export function decidirNotificacion({ recientes, ahora = Date.now() }) {
+export function decidirNotificacion({ recientes, ahora = Date.now(), ventana = VENTANA_POR_DEFECTO }) {
   const webhooks = (recientes || []).filter((fila) =>
     String(fila?.message || '').startsWith('[Webhook Evertec]')
   );
 
   if (!webhooks.length) {
-    return { estado: 'OMITIDO', detalle: `ninguna en los últimos 10 SyncLog: ${SIN_EVIDENCIA_WEBHOOK}` };
+    return { estado: 'OMITIDO', detalle: `ninguna entre ${ventana}: ${SIN_EVIDENCIA_WEBHOOK}` };
   }
 
   const ultima = webhooks[0];

@@ -28,6 +28,28 @@ function parsePendingLimit(raw: string | null): number | null {
   return value;
 }
 
+/**
+ * Ventana de `recent` en el panel. Diez filas bastan para la vista, pero el
+ * preflight de certificación necesita que esa ventana contenga notificaciones de
+ * Evertec: con la actividad del panel, diez movimientos cualesquiera la dejan
+ * fuera en minutos y la comprobación se convierte en una lotería.
+ *
+ * Por eso `solo=webhook` filtra en servidor y el límite se puede subir, aunque
+ * acotado: la respuesta sigue siendo pequeña y predecible.
+ */
+const DEFAULT_RECENT_LIMIT = 10;
+const MAX_RECENT_LIMIT = 100;
+
+function parseRecentLimit(raw: string | null): number | null {
+  if (raw === null || raw.trim() === '') return DEFAULT_RECENT_LIMIT;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > MAX_RECENT_LIMIT) return null;
+  return value;
+}
+
+/** Prefijo con el que el webhook de PlacetoPay/Evertec deja su línea en `SyncLog`. */
+const PREFIJO_WEBHOOK = '[Webhook Evertec]';
+
 export const GET: RequestHandler = async ({ url, request, cookies }) => {
   // Verificación estricta de autorización para sincronización o panel administrativo
   if (!verifySyncToken(request) && !isUserAdmin(cookies)) {
@@ -119,6 +141,32 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
       });
     }
 
+    // La ventana de `recent` se valida antes de contar: un parámetro inválido
+    // debe responder 400 sin gastar las tres consultas de contadores.
+    const recentLimit = parseRecentLimit(url.searchParams.get('recent'));
+    if (recentLimit === null) {
+      return Response.json(
+        {
+          ok: false,
+          error: `Límite inválido: \`recent\` debe ser un entero entre 1 y ${MAX_RECENT_LIMIT}.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    // `solo=webhook` acota la ventana a las notificaciones de Evertec. Un valor
+    // desconocido se rechaza en vez de ignorarse: si un cliente escribiera
+    // `solo=webhooks`, ignorarlo devolvería la ventana sin filtrar y quien la
+    // leyera creería que no hay notificación cuando puede haberla.
+    const solo = url.searchParams.get('solo');
+    if (solo !== null && solo !== 'webhook') {
+      return Response.json(
+        { ok: false, error: '`solo` solo admite el valor `webhook`.' },
+        { status: 400 }
+      );
+    }
+    const soloWebhook = solo === 'webhook';
+
     // Dashboard y contadores de sincronización
     const [pending, synced, failed] = await Promise.all([
       db.syncLog.count({ where: { status: 'PENDING' } }),
@@ -127,8 +175,15 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
     ]);
 
     const recent = await db.syncLog.findMany({
+      // `startsWith` se traduce en `LIKE '[Webhook Evertec]%'`. El prefijo lo
+      // escriben las dos ramas del webhook de `api/webhooks/placetopay`, así que
+      // el filtro no depende del caso ni de acentos del resto del mensaje. No hay
+      // índice sobre `message`, pero el `take` acota las filas y la tabla es
+      // pequeña: si creciera, el índice a añadir sería sobre `createdAt`, que ya
+      // usa este `orderBy`.
+      ...(soloWebhook ? { where: { message: { startsWith: PREFIJO_WEBHOOK } } } : {}),
       orderBy: { createdAt: 'desc' },
-      take: 10,
+      take: recentLimit,
     });
 
     const [reservationsSynced, reservationsTotal, customersCount] = await Promise.all([

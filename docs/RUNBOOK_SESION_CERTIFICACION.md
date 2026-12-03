@@ -221,7 +221,8 @@ ni el CVV estaban escritos en ningún documento—.
   `[Token] Tarjeta de garantía actualizada…`; la que sirve es la primera).
 - Vercel → Logs: `POST /api/webhooks/placetopay 200` a la hora del pago.
 - Consulta para el acta (o `GET /api/sync` con bearer, que devuelve las últimas
-  10 líneas):
+  10 líneas; con `?recent=10&solo=webhook` devuelve las 10 últimas
+  notificaciones de Evertec, sin que la actividad del panel las desplace):
   ```sql
   SELECT "createdAt", message, payload->>'requestId' AS request_id
   FROM sync_logs

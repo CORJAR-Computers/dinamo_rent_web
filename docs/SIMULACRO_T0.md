@@ -128,8 +128,9 @@ node --env-file=.env scripts/preflight-certificacion.mjs \
 
 **Esperado**: **0 en rojo**, 7 u 8 en verde y 1 o 2 omitidas, salida **2**. Las omitidas son
 las de siempre: `Aviso de pruebas en checkout` (lo pinta la SPA, no viaja en el HTML) y
-`Notificación entrante` cuando no hay webhook fresco en las últimas 10 líneas de `SyncLog` —con
-la línea del paso 5 presente son 8 verdes y 1 omitida—.
+`Notificación entrante` cuando no hay webhook de Evertec dentro del límite de 24 h entre las
+10 notificaciones que pide a `SyncLog` (`/api/sync?recent=10&solo=webhook`) —con la línea del
+paso 5 presente son 8 verdes y 1 omitida—.
 
 Ojo con el código: **2 no es un fallo**, es «sin rojos pero incompleto»; el ensayo es correcto
 con 2. Un **0** aquí significaría que las omitidas también se resolvieron.

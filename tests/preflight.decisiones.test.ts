@@ -8,6 +8,7 @@ import {
   MAX_EDAD_NOTIFICACION_H,
   MAX_EDAD_NOTIFICACION_MS,
   SIN_EVIDENCIA_WEBHOOK,
+  VENTANA_POR_DEFECTO,
 } from '../scripts/lib/preflight-decisiones.mjs';
 
 /**
@@ -127,8 +128,29 @@ describe('decidirNotificacion', () => {
   it('sin ninguna línea de webhook es omitido, no verde', () => {
     const d = decidirNotificacion({ recientes: [], ahora: AHORA });
     expect(d.estado).toBe('OMITIDO');
-    expect(d.detalle).toContain('ninguna en los últimos 10 SyncLog');
+    expect(d.detalle).toContain(`ninguna entre ${VENTANA_POR_DEFECTO}`);
     expect(d.detalle).toContain(SIN_EVIDENCIA_WEBHOOK);
+  });
+
+  it('dice qué ventana se miró cuando el preflight pide solo notificaciones', () => {
+    const d = decidirNotificacion({
+      recientes: [],
+      ahora: AHORA,
+      ventana: 'las 10 últimas notificaciones de Evertec',
+    });
+    expect(d.estado).toBe('OMITIDO');
+    expect(d.detalle).toContain('las 10 últimas notificaciones de Evertec');
+    expect(d.detalle).not.toContain('SyncLog');
+  });
+
+  it('la ventana no cambia el veredicto cuando la notificación es fresca', () => {
+    const d = decidirNotificacion({
+      recientes: [fila(2 * 60_000)],
+      ahora: AHORA,
+      ventana: 'las 10 últimas notificaciones de Evertec',
+    });
+    expect(d.estado).toBe('VERDE');
+    expect(d.detalle).toContain('llegó hace 2 min');
   });
 
   it('ignora las líneas de otro tipo', () => {
