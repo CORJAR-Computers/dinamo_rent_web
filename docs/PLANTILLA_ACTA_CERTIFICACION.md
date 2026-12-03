@@ -263,7 +263,7 @@ un acta limpia.
 | 3 | Confirmación de que `P2P_TRAN_KEY` es del mismo comercio | Depende de Evertec | | | Abierto |
 | 4 | `CRON_SECRET` configurado en Vercel (sonda `200` con bearer, `401` sin él) | Verificación de entorno | | | Abierto |
 | 5 | Criterio de cierre formal (acta firmada, correo de aprobación o habilitación en producción) | Depende de Evertec | | | Abierto |
-| 6 | Rotación de `ADMIN_PASSWORD`, `SYNC_TOKEN` y `P2P_TRAN_KEY` tras la sesión | Higiene de credenciales | | | Abierto |
+| 6 | Rotación de `SYNC_TOKEN` y `P2P_TRAN_KEY` tras la sesión (`ADMIN_PASSWORD` y `ADMIN_SECRET` **no** se rotan: descartado el 2-dic-2026) | Higiene de credenciales | | | Abierto |
 | 7 | Limpieza de reservas y tokenizaciones de prueba | Dejar el panel como se encontró | | | Abierto |
 
 Añadir una fila por cada `PENDIENTE` o `NO CUMPLE` de §3 y §4.

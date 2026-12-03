@@ -74,7 +74,7 @@ Evidencia: [`evidencias/SONDA_PRODUCCION_2026-11-30.txt`](evidencias/SONDA_PRODU
 > posterior de `main`), las **11 migraciones** están aplicadas en producción (`migrate deploy` aplicó
 > `20261130120000_pii_cifrado` y `20261201120000_reservations_doc_photo_columns`) y el código viaja
 > en `main` desde el merge del **PR #49** (`27e48fb`), servido por el despliegue de Production
-> posterior al merge. **Backfill ejecutado el 2-dic-2026** (`restantes` 0 en ambas tablas, sin conflictos). La **adopción del heredado quedó retirada el 2-dic-2026**: la comprobación de solo lectura se repitió tras un ciclo real de escrituras (una reserva nueva y un barrido del ERP que devolvió `0` creados y `1` actualizados) y volvió a dar 0 en los seis conteos. Registro de cuando se redactó: «solo faltaba el backfill hasta `restantes` 0 —necesitaba una sesión
+> posterior al merge. **Backfill ejecutado el 2-dic-2026** (`restantes` 0 en ambas tablas, sin conflictos). La **adopción del heredado quedó retirada el 2-dic-2026**: la comprobación de solo lectura se repitió tras un ciclo real de escrituras (una reserva nueva y un barrido del ERP que devolvió `0` creados y `1` actualizados) y volvió a dar 0 en los seis conteos. **El puente de adopción ya no existe:** lo retiró el PR **#62** (`8b568ce`, 2-dic-2026), descrito en «Cómo queda», más abajo. Registro de cuando se redactó: «solo faltaba el backfill hasta `restantes` 0 —necesitaba una sesión
 > de administrador—».
 >
 > Enunciado original, conservado como registro: «La migración viaja en la rama
@@ -209,7 +209,7 @@ se repite la comprobación. Si el primero no es 0 con el segundo en 0, es un dup
 la clave única: se fusiona a mano. Mientras la adopción seguía en el código, en ninguno de los dos
 casos se retiraba.
 
-*Cómo queda.* Un PR aparte, sin migración y sin tocar `PII_KEY`, que:
+*Cómo queda.* **Hecho** en el PR **#62** (`8b568ce`, 2-dic-2026): un PR aparte, sin migración y sin tocar `PII_KEY`, que:
 
 - quita `adoptarHeredadoSinHash(db, cleanDoc)` de `POST /api/reservations` y de
   `POST /api/sync/customers`;
@@ -228,7 +228,7 @@ casos se retiraba.
 *Después.* Si vuelve a aparecer un `docNumberHash` en NULL —una carga hecha por fuera de la
 aplicación, un import del ERP por SQL— el padrón se parte otra vez: la ruta no ve esa fila por hash
 y crea el duplicado. La reparación es correr el backfill, no reintroducir la adopción. El registro anota la fecha de la retirada
-(2-dic-2026) y el commit de este PR, que es el que retira el puente.
+(2-dic-2026) y el commit de la retirada (`8b568ce`), que es el que retira el puente.
 
 *Guardas.* Desde el backfill hay dos mecanismos en `main` que avisan si vuelve a aparecer una fila
 sin índice ciego, y ninguno es la adopción:
@@ -480,7 +480,9 @@ mostrador.
    https://www.dinamorentacar.co`. Con `--entorno prod` espera `checkout.placetopay.com` y cuenta el
    aviso «Modo de pruebas» como **rojo**; cubre el SHA desplegado, la home, el login, el host del
    `processUrl`, el webhook (401 con firma inválida) y su propia reserva desechable con cancelación.
-   Lo de abajo se mira a mano, porque el script no tokeniza ni cobra:
+   Sin `--entorno prod` ese script **no sirve** después del corte: falla a propósito si el checkout abre
+   en `checkout.placetopay.com`, porque nació para certificar contra sandbox. Lo de abajo se mira a
+   mano, porque el script no tokeniza ni cobra:
    - `/` responde 200 en el dominio productivo `https://www.dinamorentacar.co` y el checkout ya no
      muestra el aviso «No habrá afectación monetaria» (texto del propio checkout de PlacetoPay).
    - Login admin 200 (`dinamo_admin_session`).
@@ -491,11 +493,15 @@ mostrador.
      producción sin gastar dinero.
 6. **Cobro mínimo real** (§5) sobre la reserva desechable.
 7. **Re-tokenizar A** y avisar a la oficina de B.
-8. **Cierre**: verificar que `CRON_SECRET` esté configurado (la sonda ya exige bearer y `?test=true`
-   solo existe fuera de producción, §1.8) y registrar en el handoff el SHA desplegado, la hora de T0 y
-   el resultado del cobro de prueba. `ADMIN_PASSWORD` y `ADMIN_SECRET` **no** se rotan ese día —se
-   descartó el 2-dic-2026, `CORTE_PLACETOPAY_T0.md` §1 y §8—, y tampoco se tocan `PII_KEY` ni
-   `DESKTOP_SYNC_TOKEN`.
+8. **Cierre**:
+   - `node scripts/preflight-env-produccion.mjs` otra vez, ya con el corte hecho: sobrescribir las tres
+     de PlacetoPay con `--force` tiene que dejar las diez por nombre, y esa salida va al handoff.
+   - Verificar que `CRON_SECRET` esté configurado (la sonda ya exige bearer y `?test=true` solo existe
+     fuera de producción, §1.8).
+   - Registrar en el handoff el SHA desplegado, la hora de T0, la salida del preflight del humo
+     (`--entorno prod`) y el resultado del cobro de prueba.
+   - `ADMIN_PASSWORD` y `ADMIN_SECRET` **no** se rotan ese día —se descartó el 2-dic-2026,
+     `CORTE_PLACETOPAY_T0.md` §1 y §8—, y tampoco se tocan `PII_KEY` ni `DESKTOP_SYNC_TOKEN`.
 
 ---
 
