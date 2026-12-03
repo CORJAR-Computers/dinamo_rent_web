@@ -1,5 +1,5 @@
 import type { Prisma } from '#generated/client.js';
-import { hashFoto, urlFotoVehiculo, type FotoVehiculo } from './imageData.js';
+import { hashFoto, urlFotoVehiculo, type FotoVehiculo } from './imageData.ts';
 
 /**
  * Las fotos de la flota ya no viven en `vehicles.image`: los bytes van a
