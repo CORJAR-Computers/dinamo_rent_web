@@ -306,7 +306,7 @@ si `migrate status` o `migrate diff` vuelven a señalar ese bloque, se ignora.
 2. **`DIRECT_URL` y `DATABASE_URL` de la base nueva en Production**, y el mismo par en Preview (Preview
    apunta a la misma base). Es el cambio que decide contra qué base trabaja todo lo demás, y se hace
    por stdin con `vercel env add … --force --sensitive`, nunca con `env rm` + `env add` (§0.2).
-3. **`npx prisma migrate deploy` contra `DIRECT_URL`.** Son **11 migraciones**: `20261130120000_pii_cifrado`
+3. **`npx prisma migrate deploy` contra `DIRECT_URL`.** Son **12 migraciones**: `20261130120000_pii_cifrado`
    añade los índices ciegos y retira los de `docNumber`, y `20261202120000_vehicle_photos` es la que
    crea `vehicle_photos`. El build de Vercel no migra. ⚠️ La lección de §0.2 sigue vigente: entre la
    migración y el deploy de código hay un tramo en el que el build viejo pierde el índice que necesita
@@ -443,6 +443,8 @@ mostrador.
 **Preliminares (T-7 a T-2)**
 - [ ] Credenciales de producción de Evertec en mano (`P2P_LOGIN`, `P2P_TRAN_KEY`) y confirmación de
       que la cuenta de comercio está habilitada en producción.
+- [ ] Ensayo completo del corte sin credenciales de producción ([`SIMULACRO_T0.md`](SIMULACRO_T0.md)):
+      los dos preflights, el webhook de sandbox y la lectura de migraciones, sin un paso fuera de guion.
 - [ ] `node scripts/preflight-env-produccion.mjs` sin ninguna requerida ausente: comprueba por nombre
       las diez variables del corte en Production —`DATABASE_URL`, `DIRECT_URL`, `PII_KEY`,
       `ADMIN_PASSWORD`, `ADMIN_SECRET` y las cinco de PlacetoPay—, no lee ni imprime valores y sale

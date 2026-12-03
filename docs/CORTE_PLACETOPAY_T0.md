@@ -396,6 +396,10 @@ manuales.
 > `checkout.placetopay.com`. Después de T0 hay que pasarle `--entorno prod`, que es el modo que espera
 > el host de producción y da el aviso de pruebas por rojo (#94).
 >
+> **Ensayo completo antes de la ventana:** [`SIMULACRO_T0.md`](SIMULACRO_T0.md) recorre estos
+> mismos pasos sin credenciales de producción y sin escribir nada, con la salida esperada de cada
+> uno y los puntos en los que se aborta.
+>
 > **La notificación entrante caduca a las 24 h.** El preflight solo acepta una línea `[Webhook Evertec]`
 > de las **últimas 24 h**, contadas desde que llegó (`SyncLog.createdAt`), no desde la fecha de la
 > reserva —una multa puede notificarse 15 días después de su sesión y esa línea sí cuenta—. Si el humo
