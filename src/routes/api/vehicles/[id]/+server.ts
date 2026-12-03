@@ -79,27 +79,22 @@ export const PUT: RequestHandler = async ({ params, request, cookies }) => {
 		if (data.pricePerDay !== undefined) updateData.pricePerDay = Math.round(Number(data.pricePerDay));
 		if (data.deposit !== undefined) updateData.deposit = Math.round(Number(data.deposit));
 
-		if (data.image !== undefined) {
-			const accion = decidirAccionFoto(imagen, IMAGEN_POR_DEFECTO);
+		const accion = data.image !== undefined ? decidirAccionFoto(imagen, IMAGEN_POR_DEFECTO) : null;
 
-			if (accion.tipo === 'guardar') {
+		// `image` y la foto guardada cambian en la misma transacción: si el update
+		// del vehículo falla, el borrado de los bytes se deshace con él y la tarjeta
+		// nunca queda apuntando a una foto que ya no existe.
+		const updated = await prisma.$transaction(async (tx) => {
+			if (accion?.tipo === 'guardar') {
 				// Los bytes van a `vehicle_photos`; `image`, a la URL con su hash.
-				updateData.image = await guardarFotoVehiculo(id, accion.foto);
-			} else if (accion.tipo === 'reemplazar') {
+				updateData.image = await guardarFotoVehiculo(tx, id, accion.foto);
+			} else if (accion?.tipo === 'reemplazar') {
 				// URL externa, ruta del repo o campo vacío: la foto guardada ya no se usa.
 				updateData.image = accion.image;
-				await borrarFotoVehiculo(id);
+				await borrarFotoVehiculo(tx, id);
 			}
-		}
 
-		if (data.features !== undefined && Array.isArray(data.features)) updateData.features = data.features;
-		if (data.plate !== undefined) updateData.plate = data.plate ? data.plate.toUpperCase().trim() : null;
-		if (data.units !== undefined) updateData.units = Math.max(1, Math.round(Number(data.units)));
-		if (data.available !== undefined) updateData.available = Boolean(data.available);
-
-		const updated = await prisma.vehicle.update({
-			where: { id },
-			data: updateData
+			return tx.vehicle.update({ where: { id }, data: updateData });
 		});
 
 		return Response.json({
