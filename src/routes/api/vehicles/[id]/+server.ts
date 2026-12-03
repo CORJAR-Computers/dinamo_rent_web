@@ -1,7 +1,7 @@
 import { type RequestHandler } from '@sveltejs/kit';
 import { prisma } from '#lib/server/db.js';
 import { isUserAdmin } from '#lib/server/adminAuth.js';
-import { esUrlFotoVehiculo, validarImagenVehiculo } from '#lib/server/imageData.js';
+import { decidirAccionFoto, validarImagenVehiculo } from '#lib/server/imageData.js';
 import { borrarFotoVehiculo, guardarFotoVehiculo } from '#lib/server/vehiclePhoto.js';
 import type { VehicleCategory, Transmission, FuelType } from '#generated/client.js';
 
@@ -80,17 +80,15 @@ export const PUT: RequestHandler = async ({ params, request, cookies }) => {
 		if (data.deposit !== undefined) updateData.deposit = Math.round(Number(data.deposit));
 
 		if (data.image !== undefined) {
-			if (imagen.foto) {
-				// Foto nueva del disco: los bytes van a `vehicle_photos` y la columna
-				// queda con la URL del endpoint, que ya incluye el hash de esta foto.
-				updateData.image = await guardarFotoVehiculo(id, imagen.foto);
-			} else {
-				updateData.image = imagen.valor ?? IMAGEN_POR_DEFECTO;
-				// Si se cambia a una URL externa o a una ruta del repo, la foto guardada
-				// ya no se usa: se borra para no dejar bytes muertos en la base.
-				if (!esUrlFotoVehiculo(String(updateData.image))) {
-					await borrarFotoVehiculo(id);
-				}
+			const accion = decidirAccionFoto(imagen, IMAGEN_POR_DEFECTO);
+
+			if (accion.tipo === 'guardar') {
+				// Los bytes van a `vehicle_photos`; `image`, a la URL con su hash.
+				updateData.image = await guardarFotoVehiculo(id, accion.foto);
+			} else if (accion.tipo === 'reemplazar') {
+				// URL externa, ruta del repo o campo vacío: la foto guardada ya no se usa.
+				updateData.image = accion.image;
+				await borrarFotoVehiculo(id);
 			}
 		}
 

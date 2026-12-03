@@ -19,20 +19,12 @@ export async function guardarFotoVehiculo(
 	foto: FotoVehiculo
 ): Promise<string> {
 	const hash = hashFoto(foto.bytes);
+	const datos = { data: foto.bytes, contentType: foto.contentType, hash };
 
 	await prisma.vehiclePhoto.upsert({
 		where: { vehicleId },
-		create: {
-			vehicleId,
-			data: foto.bytes,
-			contentType: foto.contentType,
-			hash
-		},
-		update: {
-			data: foto.bytes,
-			contentType: foto.contentType,
-			hash
-		}
+		create: { vehicleId, ...datos },
+		update: datos
 	});
 
 	return urlFotoVehiculo(vehicleId, hash);
