@@ -301,7 +301,10 @@ Si no está en pantalla o en un `requestId` verificable, no existe para el acta.
 3. Conservar las reservas de la sesión en el sandbox al menos hasta que Evertec
    confirme; no hay borrado físico, solo cancelación
    (`DELETE /api/reservations/:id` → `CANCELADA`).
-4. Rotar `ADMIN_PASSWORD` al terminar y registrar la fecha en el handoff.
+4. **No** rotar `ADMIN_PASSWORD` ni `ADMIN_SECRET`: se descartó el 2-dic-2026 —el login en
+   producción responde 200 con la clave vigente, no 503— (`CORTE_PLACETOPAY_T0.md` §1 y §8, y el
+   handoff, «Pendientes administrativos previos»). Rotar `SYNC_TOKEN` y `P2P_TRAN_KEY` sí sigue
+   abierto como higiene de credenciales; se registra la fecha de lo que se rote en el handoff.
 
 ---
 

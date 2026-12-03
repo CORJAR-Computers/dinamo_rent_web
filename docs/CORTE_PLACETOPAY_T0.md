@@ -391,6 +391,11 @@ trata el aviso «Modo de pruebas» como rojo, y cubre el SHA desplegado, 4.1, 4.
 su propia reserva desechable con cancelación. **No tokeniza ni cobra**: 4.4, 4.5 y 4.7 siguen siendo
 manuales.
 
+> ⚠️ **Sin `--entorno prod` el script no sirve a partir del corte.** Nació para la certificación contra
+> sandbox y falla a propósito —«P2P_ENV=prod: NO es una sesión de pruebas»— si el checkout abre en
+> `checkout.placetopay.com`. Después de T0 hay que pasarle `--entorno prod`, que es el modo que espera
+> el host de producción y da el aviso de pruebas por rojo (#94).
+
 **4.1 El sitio responde por el dominio del comercio**
 
 ```bash
