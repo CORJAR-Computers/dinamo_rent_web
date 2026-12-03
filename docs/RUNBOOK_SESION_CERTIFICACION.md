@@ -202,7 +202,16 @@ Confirmarlo con el analista antes de empezar (ver §8).
 panel: esa pantalla solo lee la base y no consulta la pasarela. Evitar la franja
 de las 08:00 UTC, cuando corre el cron, para no confundir el origen.
 
-**Qué debe aparecer (≤2 min).**
+**Tarjeta de sandbox verificada (3-dic-2026, sesión `3976345`).**
+`4111 1111 1111 1111`, vencimiento `12/30`, CVV `123`; el checkout precarga el
+nombre, la cédula y el celular de la reserva, así que solo se rellenan esos tres
+campos. Devuelve «Transacción Aprobada», código de respuesta `00` y una
+autorización de seis dígitos, y la tarjeta queda como `•••• 1111`. La del acta
+del 26-nov (`4110 7600 0000 0008`) también sirvió: si una se rechaza, se prueba
+la otra. Hasta ahora esto había que deducirlo —ni el número, ni el vencimiento,
+ni el CVV estaban escritos en ningún documento—.
+
+**Qué debe aparecer (≤2 min; en la prueba del 3-dic-2026 llegó en ~30 s).**
 - `SyncLog`: `[Webhook Evertec] Pago APROBADO para reserva <CÓDIGO>`, con
   `payload.requestId` = la sesión pagada, `payload.authorization` y
   `payload.hasToken`. El pago pasa a `APROBADO` y la reserva a `PAGADA` en la
