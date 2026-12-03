@@ -60,12 +60,17 @@ const ETIQUETA_AVISO = MODO === 'prod' ? 'Sin aviso de pruebas' : 'Aviso de prue
 const TITULO = MODO === 'prod' ? 'Preflight del humo posterior al corte' : 'Preflight de certificación';
 
 /**
- * Antigüedad máxima de una línea `[Webhook Evertec]` para darla por buena. Se mide
- * sobre la hora en que llegó la notificación, no sobre la fecha de la reserva: una
+ * Antigüedad máxima, en horas, de una línea `[Webhook Evertec]` para darla por buena. Se
+ * mide sobre la hora en que llegó la notificación, no sobre la fecha de la reserva: una
  * multa puede notificarse más de 15 días después de su sesión, y esa línea, recién
  * escrita, sí es evidencia de que Evertec llama hoy.
  */
-const MAX_EDAD_NOTIFICACION_MS = 24 * 60 * 60 * 1000;
+const MAX_EDAD_NOTIFICACION_H = 24;
+const MAX_EDAD_NOTIFICACION_MS = MAX_EDAD_NOTIFICACION_H * 60 * 60 * 1000;
+
+/** Qué hacer cuando no hay evidencia fresca; es lo mismo en las dos ramas que lo dicen. */
+const SIN_EVIDENCIA_WEBHOOK =
+  'paga una sesión nueva o pide reenvío (runbook §4, «Notificación entrante real»)';
 
 const PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SYNC_TOKEN = process.env.SYNC_TOKEN || process.env.DESKTOP_SYNC_TOKEN || '';
@@ -209,30 +214,30 @@ async function checkInboundNotification() {
 
   const webhooks = recent.filter((row) => String(row?.message || '').startsWith('[Webhook Evertec]'));
   if (!webhooks.length) {
-    skip(
-      'Notificación entrante',
-      'ninguna en los últimos 10 SyncLog: paga una sesión nueva o pide reenvío (runbook §4, «Notificación entrante real»)'
-    );
+    skip('Notificación entrante', `ninguna en los últimos 10 SyncLog: ${SIN_EVIDENCIA_WEBHOOK}`);
     return;
   }
 
   // `/api/sync` devuelve de la más nueva a la más vieja.
   const latest = webhooks[0];
-  const when = new Date(latest.createdAt);
+  const createdAt = Date.parse(latest.createdAt);
   const requestId = latest.payload?.requestId || 'sin requestId';
 
-  if (!Number.isFinite(when.getTime())) {
+  // Sin esto, una fecha ilegible se colaría como «VERDE… hace NaN días».
+  if (!Number.isFinite(createdAt)) {
     skip('Notificación entrante', `«${latest.message}» · ${requestId} sin fecha legible: mírala a mano en SyncLog`);
     return;
   }
 
-  const ageMs = Date.now() - when.getTime();
+  // Nunca negativa: un reloj adelantado no convierte la notificación en futura.
+  const ageMs = Math.max(0, Date.now() - createdAt);
+
   if (ageMs > MAX_EDAD_NOTIFICACION_MS) {
     skip(
       'Notificación entrante',
-      `la más reciente es de ${hace(ageMs)} («${latest.message}», ${requestId}) y el límite es ` +
-        `${Math.round(MAX_EDAD_NOTIFICACION_MS / 3_600_000)} h: ` +
-        'paga una sesión nueva o pide reenvío (runbook §4, «Notificación entrante real»)'
+      // El veredicto va delante: la edad truncada puede leer «24 h» justo por encima del límite.
+      `la más reciente supera el límite de ${MAX_EDAD_NOTIFICACION_H} h: llegó ${hace(ageMs)} ` +
+        `(«${latest.message}», ${requestId}). ${SIN_EVIDENCIA_WEBHOOK}`
     );
     return;
   }
@@ -240,14 +245,18 @@ async function checkInboundNotification() {
   pass('Notificación entrante', `«${latest.message}» · ${requestId} · llegó ${hace(ageMs)}`);
 }
 
-/** Edad legible de una notificación, para el detalle del informe. */
+/**
+ * Edad legible sin redondeos que confundan: «hace 8 min», «hace 3 h 12 min», «hace 2 días».
+ * Trunca, así que nunca dice «hace 24 h» de algo que tiene 23 h 40 min.
+ */
 function hace(ms) {
-  const min = Math.round(ms / 60000);
+  const min = Math.floor(ms / 60_000);
   if (min < 1) return 'hace menos de 1 min';
   if (min < 60) return `hace ${min} min`;
-  const horas = Math.round(min / 60);
-  if (horas < 48) return `hace ${horas} h`;
-  return `hace ${Math.round(horas / 24)} días`;
+  const horas = Math.floor(min / 60);
+  const resto = min % 60;
+  if (horas < 48) return `hace ${horas} h${resto ? ` ${resto} min` : ''}`;
+  return `hace ${Math.floor(horas / 24)} días`;
 }
 
 /* ------------------------------- 2. Login ------------------------------- */
