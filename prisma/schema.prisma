@@ -147,10 +147,28 @@ model Vehicle {
   updatedAt     DateTime        @updatedAt
 
   reservations Reservation[]
+  photo         VehiclePhoto?
 
   @@index([category])
   @@index([available])
   @@map("vehicles")
+}
+
+/// Foto de la flota, separada de `vehicles.image`.
+/// La foto se guardaba como data URL en la columna de `vehicles`: viajaba en el
+/// HTML de la home (SSR e hidratación) y no se podía cachear por separado.
+/// Aquí viven los bytes y `vehicles.image` guarda la URL del endpoint
+/// `/api/vehicles/<id>/imagen?v=<hash>`, que responde inmutable por hash.
+model VehiclePhoto {
+  vehicleId   String   @id
+  vehicle     Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  data        Bytes
+  contentType String   @default("image/webp")
+  hash        String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("vehicle_photos")
 }
 
 model Reservation {

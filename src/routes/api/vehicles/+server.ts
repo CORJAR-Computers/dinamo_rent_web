@@ -1,7 +1,12 @@
 import { type RequestHandler } from '@sveltejs/kit';
 import { prisma } from '#lib/server/db.js';
 import { isUserAdmin } from '#lib/server/adminAuth.js';
+import { validarImagenVehiculo } from '#lib/server/imageData.js';
+import { guardarFotoVehiculo } from '#lib/server/vehiclePhoto.js';
 import type { VehicleCategory, Transmission, FuelType } from '#generated/client.js';
+
+const IMAGEN_POR_DEFECTO =
+	'https://images.unsplash.com/photo-1549399542-7e3f8b79c341?auto=format&fit=crop&w=800&q=85';
 
 function normalizeCategory(cat: string): VehicleCategory {
 	const c = (cat || '').toUpperCase().trim();
@@ -73,6 +78,11 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			);
 		}
 
+		const imagen = validarImagenVehiculo(data.image);
+		if (imagen.error) {
+			return Response.json({ ok: false, message: imagen.error, field: 'image' }, { status: 400 });
+		}
+
 		const vehicle = await prisma.vehicle.create({
 			data: {
 				name: data.name.trim(),
@@ -88,7 +98,9 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 				luggage: data.luggage || '2 Maletas Grandes',
 				pricePerDay: Math.round(Number(data.pricePerDay)),
 				deposit: Math.round(Number(data.deposit) || 1000000),
-				image: data.image || 'https://images.unsplash.com/photo-1549399542-7e3f8b79c341?auto=format&fit=crop&w=800&q=85',
+				// Una foto subida desde el disco no entra en la columna: sus bytes van a
+				// `vehicle_photos` y abajo se sustituye por la URL del endpoint.
+				image: imagen.foto ? IMAGEN_POR_DEFECTO : (imagen.valor ?? IMAGEN_POR_DEFECTO),
 				features: Array.isArray(data.features) ? data.features : ['Aire Acondicionado', 'Bluetooth'],
 				plate: data.plate ? data.plate.toUpperCase().trim() : null,
 				units: Math.max(1, Math.round(Number(data.units) || 1)),
@@ -96,10 +108,19 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			}
 		});
 
+		// La foto necesita el id del vehículo, que solo existe después del create.
+		const imageFinal = imagen.foto
+			? await guardarFotoVehiculo(vehicle.id, imagen.foto)
+			: vehicle.image;
+
+		if (imageFinal !== vehicle.image) {
+			await prisma.vehicle.update({ where: { id: vehicle.id }, data: { image: imageFinal } });
+		}
+
 		return Response.json({
 			ok: true,
 			message: 'Vehículo creado exitosamente.',
-			vehicle
+			vehicle: { ...vehicle, image: imageFinal }
 		});
 	} catch (err) {
 		console.error('Error en POST /api/vehicles:', err);
