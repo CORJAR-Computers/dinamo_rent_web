@@ -287,6 +287,9 @@ async function checkCheckout() {
       customerIdNumber: doc,
       insurancePlan: 'TOTAL',
       extras: {},
+      // Sin esto `POST /api/reservations` responde 400 TERMS_NOT_ACCEPTED y el humo
+      // nunca llega al checkout: el servidor guarda versión, hash, fecha e IP.
+      termsAccepted: true,
       notes: 'Reserva desechable del preflight de certificación; se cancela en el acto.',
     }),
   });
