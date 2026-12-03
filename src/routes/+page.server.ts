@@ -51,7 +51,9 @@ function mapPrismaVehicle(v: {
 		fuel,
 		ac: v.ac,
 		plate: v.plate || '',
-		image: v.image,
+		// Una foto heredada como data URL no debe viajar en el HTML: el endpoint la
+		// sirve desde la base (`/api/vehicles/[id]/imagen`).
+		image: v.image.startsWith('data:') ? `/api/vehicles/${v.id}/imagen` : v.image,
 		features: v.features && v.features.length ? v.features : ['Aire Acondicionado', 'Bluetooth']
 	};
 }

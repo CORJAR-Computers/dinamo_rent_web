@@ -1,7 +1,12 @@
 import { type RequestHandler } from '@sveltejs/kit';
 import { prisma } from '#lib/server/db.js';
 import { isUserAdmin } from '#lib/server/adminAuth.js';
+import { esUrlFotoVehiculo, validarImagenVehiculo } from '#lib/server/imageData.js';
+import { borrarFotoVehiculo, guardarFotoVehiculo } from '#lib/server/vehiclePhoto.js';
 import type { VehicleCategory, Transmission, FuelType } from '#generated/client.js';
+
+const IMAGEN_POR_DEFECTO =
+	'https://images.unsplash.com/photo-1549399542-7e3f8b79c341?auto=format&fit=crop&w=800&q=85';
 
 function normalizeCategory(cat: string): VehicleCategory {
 	const c = (cat || '').toUpperCase().trim();
@@ -52,6 +57,11 @@ export const PUT: RequestHandler = async ({ params, request, cookies }) => {
 
 		const data = await request.json();
 
+		const imagen = validarImagenVehiculo(data.image);
+		if (imagen.error) {
+			return Response.json({ ok: false, message: imagen.error, field: 'image' }, { status: 400 });
+		}
+
 		// Construir objeto de actualización selectiva
 		const updateData: Record<string, unknown> = {};
 
@@ -68,7 +78,22 @@ export const PUT: RequestHandler = async ({ params, request, cookies }) => {
 		if (data.luggage !== undefined) updateData.luggage = data.luggage;
 		if (data.pricePerDay !== undefined) updateData.pricePerDay = Math.round(Number(data.pricePerDay));
 		if (data.deposit !== undefined) updateData.deposit = Math.round(Number(data.deposit));
-		if (data.image !== undefined) updateData.image = data.image;
+
+		if (data.image !== undefined) {
+			if (imagen.foto) {
+				// Foto nueva del disco: los bytes van a `vehicle_photos` y la columna
+				// queda con la URL del endpoint, que ya incluye el hash de esta foto.
+				updateData.image = await guardarFotoVehiculo(id, imagen.foto);
+			} else {
+				updateData.image = imagen.valor ?? IMAGEN_POR_DEFECTO;
+				// Si se cambia a una URL externa o a una ruta del repo, la foto guardada
+				// ya no se usa: se borra para no dejar bytes muertos en la base.
+				if (!esUrlFotoVehiculo(String(updateData.image))) {
+					await borrarFotoVehiculo(id);
+				}
+			}
+		}
+
 		if (data.features !== undefined && Array.isArray(data.features)) updateData.features = data.features;
 		if (data.plate !== undefined) updateData.plate = data.plate ? data.plate.toUpperCase().trim() : null;
 		if (data.units !== undefined) updateData.units = Math.max(1, Math.round(Number(data.units)));

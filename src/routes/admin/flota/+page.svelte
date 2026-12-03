@@ -164,8 +164,9 @@
 		processingImage = true;
 		errorMessage = '';
 		try {
-			// 1000 px y 0.7 basta para la tarjeta de la web y evita fotos de varios MB.
-			formImage = await compressImageFile(file, 1000, 0.7);
+			// La tarjeta de la web mide ~400 px de ancho: 800 px cubre 2x y deja la
+			// foto en ~20 KB, que es lo que se guarda en la base y se sirve aparte.
+			formImage = await compressImageFile(file, 800, 0.6);
 		} catch {
 			errorMessage = 'No se pudo procesar la imagen. Intenta con otra foto.';
 		} finally {
