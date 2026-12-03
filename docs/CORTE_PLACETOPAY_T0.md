@@ -58,6 +58,11 @@ https://www.dinamorentacar.co/api/webhooks/placetopay
       marca que separa un token de sandbox de uno de producción, porque `payments` no guarda el entorno.
       La ventana de restauración y el procedimiento están en §2.1.
 - [ ] Ventana acordada, sin despliegues de código en las 24 h previas, y guion del mostrador listo.
+- [ ] `node scripts/preflight-env-produccion.mjs` sin requeridas ausentes: las diez variables del corte
+      por nombre (`DATABASE_URL`, `DIRECT_URL`, `PII_KEY`, `ADMIN_PASSWORD`, `ADMIN_SECRET`, `P2P_ENV`,
+      `P2P_LOGIN`, `P2P_TRAN_KEY`, `P2P_RETURN_URL`, `P2P_NOTIFICATION_URL`), sin leer valores. Es la
+      comprobación que sustituye a revisar el panel a ojo; avisa aparte de las recomendadas
+      (`CRON_SECRET`, `DESKTOP_SYNC_TOKEN`, `P2P_PAYMENT_METHODS`).
 
 Para recuperar los valores de sandbox que sí son legibles, sin imprimirlos:
 
@@ -374,6 +379,18 @@ rm -f "$TMP"/P2P_*.txt && rmdir "$TMP"
 
 Se hace **antes** de cualquier cobro real. Cada punto es una comprobación, no una impresión.
 
+Buena parte se puede correr de golpe, sin dinero y sin abrir el panel:
+
+```bash
+set -a; . ./.env; set +a
+node scripts/preflight-certificacion.mjs --entorno prod --base https://www.dinamorentacar.co
+```
+
+Con `--entorno prod` espera `checkout.placetopay.com` —y marca rojo si sigue en `checkout-test`—,
+trata el aviso «Modo de pruebas» como rojo, y cubre el SHA desplegado, 4.1, 4.2, el host de 4.3, 4.6 y
+su propia reserva desechable con cancelación. **No tokeniza ni cobra**: 4.4, 4.5 y 4.7 siguen siendo
+manuales.
+
 **4.1 El sitio responde por el dominio del comercio**
 
 ```bash
@@ -431,9 +448,10 @@ de hoy está llena de tokens `CANCELADO` y ahí ese código es el esperado.
 
 **4.6 La sonda sigue autenticada**
 
-El `.env` local **no tiene `CRON_SECRET`** (solo `ADMIN_PASSWORD`, `ADMIN_SECRET`, `DATABASE_URL`,
-`DESKTOP_SYNC_TOKEN`, `DIRECT_URL` y `NODE_ENV`), así que la cabecera va con `DESKTOP_SYNC_TOKEN`, que la
-sonda también acepta:
+El `.env` local **no tiene `CRON_SECRET`** (`ADMIN_PASSWORD`, `ADMIN_SECRET`, `DATABASE_URL`,
+`DESKTOP_SYNC_TOKEN`, `DIRECT_URL`, `NODE_ENV`, más `P2P_ENV`, `P2P_LOGIN`, `P2P_TRAN_KEY`,
+`P2P_RETURN_URL` y `P2P_NOTIFICATION_URL` de sandbox), así que la cabecera va con
+`DESKTOP_SYNC_TOKEN`, que la sonda también acepta:
 
 ```bash
 set -a; . ./.env; set +a           # no imprime nada
