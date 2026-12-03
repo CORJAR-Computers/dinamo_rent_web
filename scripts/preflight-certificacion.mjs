@@ -38,6 +38,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { decidirAviso, decidirHost, decidirNotificacion } from './lib/preflight-decisiones.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const BASE = String(args.base || 'https://dinamo-rent-a-car.vercel.app').replace(/\/+$/, '');
@@ -52,25 +53,9 @@ if (MODO !== 'test' && MODO !== 'prod') {
   process.exit(2);
 }
 
-/** Host que debe devolver `processUrl`, y el que delataría un entorno mal puesto. */
-const HOST_ESPERADO = MODO === 'prod' ? 'checkout.placetopay.com' : 'checkout-test.placetopay.com';
-const HOST_PROHIBIDO = MODO === 'prod' ? 'checkout-test.placetopay.com' : 'checkout.placetopay.com';
 const ETIQUETA_CHECKOUT = MODO === 'prod' ? 'Checkout en producción' : 'Checkout en sandbox';
 const ETIQUETA_AVISO = MODO === 'prod' ? 'Sin aviso de pruebas' : 'Aviso de pruebas en checkout';
 const TITULO = MODO === 'prod' ? 'Preflight del humo posterior al corte' : 'Preflight de certificación';
-
-/**
- * Antigüedad máxima, en horas, de una línea `[Webhook Evertec]` para darla por buena. Se
- * mide sobre la hora en que llegó la notificación, no sobre la fecha de la reserva: una
- * multa puede notificarse más de 15 días después de su sesión, y esa línea, recién
- * escrita, sí es evidencia de que Evertec llama hoy.
- */
-const MAX_EDAD_NOTIFICACION_H = 24;
-const MAX_EDAD_NOTIFICACION_MS = MAX_EDAD_NOTIFICACION_H * 60 * 60 * 1000;
-
-/** Qué hacer cuando no hay evidencia fresca; es lo mismo en las dos ramas que lo dicen. */
-const SIN_EVIDENCIA_WEBHOOK =
-  'paga una sesión nueva o pide reenvío (runbook §4, «Notificación entrante real»)';
 
 const PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SYNC_TOKEN = process.env.SYNC_TOKEN || process.env.DESKTOP_SYNC_TOKEN || '';
@@ -86,6 +71,10 @@ const add = (check, status, detail) => {
 const pass = (c, d) => add(c, 'VERDE', d);
 const fail = (c, d) => add(c, 'ROJO', d);
 const skip = (c, d) => add(c, 'OMITIDO', d);
+
+/** Pinta la decisión que devuelve `lib/preflight-decisiones.mjs`. */
+const reportar = (check, { estado, detalle }) =>
+  estado === 'VERDE' ? pass(check, detalle) : estado === 'ROJO' ? fail(check, detalle) : skip(check, detalle);
 
 async function main() {
   await checkDeployment();
@@ -212,51 +201,7 @@ async function checkInboundNotification() {
     return;
   }
 
-  const webhooks = recent.filter((row) => String(row?.message || '').startsWith('[Webhook Evertec]'));
-  if (!webhooks.length) {
-    skip('Notificación entrante', `ninguna en los últimos 10 SyncLog: ${SIN_EVIDENCIA_WEBHOOK}`);
-    return;
-  }
-
-  // `/api/sync` devuelve de la más nueva a la más vieja.
-  const latest = webhooks[0];
-  const createdAt = Date.parse(latest.createdAt);
-  const requestId = latest.payload?.requestId || 'sin requestId';
-
-  // Sin esto, una fecha ilegible se colaría como «VERDE… hace NaN días».
-  if (!Number.isFinite(createdAt)) {
-    skip('Notificación entrante', `«${latest.message}» · ${requestId} sin fecha legible: mírala a mano en SyncLog`);
-    return;
-  }
-
-  // Nunca negativa: un reloj adelantado no convierte la notificación en futura.
-  const ageMs = Math.max(0, Date.now() - createdAt);
-
-  if (ageMs > MAX_EDAD_NOTIFICACION_MS) {
-    skip(
-      'Notificación entrante',
-      // El veredicto va delante: la edad truncada puede leer «24 h» justo por encima del límite.
-      `la más reciente supera el límite de ${MAX_EDAD_NOTIFICACION_H} h: llegó ${hace(ageMs)} ` +
-        `(«${latest.message}», ${requestId}). ${SIN_EVIDENCIA_WEBHOOK}`
-    );
-    return;
-  }
-
-  pass('Notificación entrante', `«${latest.message}» · ${requestId} · llegó ${hace(ageMs)}`);
-}
-
-/**
- * Edad legible sin redondeos que confundan: «hace 8 min», «hace 3 h 12 min», «hace 2 días».
- * Trunca, así que nunca dice «hace 24 h» de algo que tiene 23 h 40 min.
- */
-function hace(ms) {
-  const min = Math.floor(ms / 60_000);
-  if (min < 1) return 'hace menos de 1 min';
-  if (min < 60) return `hace ${min} min`;
-  const horas = Math.floor(min / 60);
-  const resto = min % 60;
-  if (horas < 48) return `hace ${horas} h${resto ? ` ${resto} min` : ''}`;
-  return `hace ${Math.floor(horas / 24)} días`;
+  reportar('Notificación entrante', decidirNotificacion({ recientes: recent }));
 }
 
 /* ------------------------------- 2. Login ------------------------------- */
@@ -363,47 +308,20 @@ async function checkCheckout() {
     /* host queda vacío */
   }
 
-  let hostEnProduccion = false;
+  const decision = decidirHost({ host, modo: MODO, url: processUrl });
+  reportar(ETIQUETA_CHECKOUT, decision);
 
-  if (host === HOST_ESPERADO) {
-    hostEnProduccion = true;
-    pass(ETIQUETA_CHECKOUT, `processUrl en ${host}`);
-  } else if (host === HOST_PROHIBIDO) {
-    fail(
-      ETIQUETA_CHECKOUT,
-      MODO === 'prod'
-        ? `processUrl en ${host} — P2P_ENV sigue en test: NO es una sesión de producción`
-        : `processUrl en ${host} — P2P_ENV=prod: NO es una sesión de pruebas`
-    );
-  } else {
-    fail(ETIQUETA_CHECKOUT, `host inesperado: ${host || processUrl}`);
-  }
-
-  // El aviso «Modo de pruebas / No habrá afectación monetaria» lo pinta el checkout
-  // de PlacetoPay, así que el sentido depende del modo: en sandbox debe estar, y en
-  // producción su presencia es un ROJO (esa cuenta o ese host no son de producción).
-  // Si es una SPA, el HTML servido no lo trae, y su ausencia no prueba nada: en test
-  // es OMITIDO, y en producción también cuando el host ya delató que es sandbox, para
-  // no dar un VERDE de tranquilidad sobre una sesión que no es la del corte.
   const checkout = await request(processUrl, {}, 20000);
-  const avisoDePruebas = /afectaci[oó]n monetaria|modo de pruebas/i.test(checkout.text);
-
-  if (checkout.status !== 200) {
-    skip(ETIQUETA_AVISO, `el checkout respondió ${checkout.status}; ábrelo a mano`);
-  } else if (MODO === 'prod' && avisoDePruebas) {
-    fail(ETIQUETA_AVISO, 'el checkout muestra el aviso de pruebas: esa sesión no es de producción');
-  } else if (MODO === 'prod' && !hostEnProduccion) {
-    skip(
-      ETIQUETA_AVISO,
-      `el host del processUrl (${host || 'desconocido'}) no es ${HOST_ESPERADO}: su ausencia no prueba nada`
-    );
-  } else if (MODO === 'prod') {
-    pass(ETIQUETA_AVISO, 'el HTML no trae el aviso de pruebas');
-  } else if (avisoDePruebas) {
-    pass(ETIQUETA_AVISO, 'texto de sandbox presente en el HTML');
-  } else {
-    skip(ETIQUETA_AVISO, 'no aparece en el HTML: lo renderiza el checkout SPA, ábrelo a mano');
-  }
+  reportar(
+    ETIQUETA_AVISO,
+    decidirAviso({
+      status: checkout.status,
+      html: checkout.text,
+      modo: MODO,
+      host,
+      hostEnProduccion: decision.estado === 'VERDE',
+    })
+  );
 
   return reservation;
 }
