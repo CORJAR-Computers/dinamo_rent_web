@@ -59,6 +59,14 @@ const ETIQUETA_CHECKOUT = MODO === 'prod' ? 'Checkout en producción' : 'Checkou
 const ETIQUETA_AVISO = MODO === 'prod' ? 'Sin aviso de pruebas' : 'Aviso de pruebas en checkout';
 const TITULO = MODO === 'prod' ? 'Preflight del humo posterior al corte' : 'Preflight de certificación';
 
+/**
+ * Antigüedad máxima de una línea `[Webhook Evertec]` para darla por buena. Se mide
+ * sobre la hora en que llegó la notificación, no sobre la fecha de la reserva: una
+ * multa puede notificarse más de 15 días después de su sesión, y esa línea, recién
+ * escrita, sí es evidencia de que Evertec llama hoy.
+ */
+const MAX_EDAD_NOTIFICACION_MS = 24 * 60 * 60 * 1000;
+
 const PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SYNC_TOKEN = process.env.SYNC_TOKEN || process.env.DESKTOP_SYNC_TOKEN || '';
 const COLOR = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -177,6 +185,10 @@ async function checkWebhookSignature() {
  * `SyncLog`. Se lee por `/api/sync` (últimas 10 líneas) con el token del mostrador,
  * porque el preflight no tiene acceso a la base. Si no hay token o no hay línea, se
  * omite con la instrucción exacta: eso no es un fallo del script.
+ *
+ * La línea tiene que ser reciente: estar entre las últimas 10 no basta, porque diez
+ * movimientos del panel pueden dejarla ahí durante días y el verde diría que Evertec
+ * está llamando cuando no ha llamado nadie.
  */
 async function checkInboundNotification() {
   if (!SYNC_TOKEN) {
@@ -204,17 +216,38 @@ async function checkInboundNotification() {
     return;
   }
 
+  // `/api/sync` devuelve de la más nueva a la más vieja.
   const latest = webhooks[0];
   const when = new Date(latest.createdAt);
-  const ageMin = Number.isFinite(when.getTime())
-    ? Math.round((Date.now() - when.getTime()) / 60000)
-    : null;
   const requestId = latest.payload?.requestId || 'sin requestId';
 
-  pass(
-    'Notificación entrante',
-    `«${latest.message}» · ${requestId}${ageMin === null ? '' : ` · hace ${ageMin} min`}`
-  );
+  if (!Number.isFinite(when.getTime())) {
+    skip('Notificación entrante', `«${latest.message}» · ${requestId} sin fecha legible: mírala a mano en SyncLog`);
+    return;
+  }
+
+  const ageMs = Date.now() - when.getTime();
+  if (ageMs > MAX_EDAD_NOTIFICACION_MS) {
+    skip(
+      'Notificación entrante',
+      `la más reciente es de ${hace(ageMs)} («${latest.message}», ${requestId}) y el límite es ` +
+        `${Math.round(MAX_EDAD_NOTIFICACION_MS / 3_600_000)} h: ` +
+        'paga una sesión nueva o pide reenvío (runbook §4, «Notificación entrante real»)'
+    );
+    return;
+  }
+
+  pass('Notificación entrante', `«${latest.message}» · ${requestId} · llegó ${hace(ageMs)}`);
+}
+
+/** Edad legible de una notificación, para el detalle del informe. */
+function hace(ms) {
+  const min = Math.round(ms / 60000);
+  if (min < 1) return 'hace menos de 1 min';
+  if (min < 60) return `hace ${min} min`;
+  const horas = Math.round(min / 60);
+  if (horas < 48) return `hace ${horas} h`;
+  return `hace ${Math.round(horas / 24)} días`;
 }
 
 /* ------------------------------- 2. Login ------------------------------- */
