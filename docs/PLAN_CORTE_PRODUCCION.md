@@ -443,6 +443,10 @@ mostrador.
 **Preliminares (T-7 a T-2)**
 - [ ] Credenciales de producción de Evertec en mano (`P2P_LOGIN`, `P2P_TRAN_KEY`) y confirmación de
       que la cuenta de comercio está habilitada en producción.
+- [ ] `node scripts/preflight-env-produccion.mjs` sin ninguna requerida ausente: comprueba por nombre
+      las diez variables del corte en Production —`DATABASE_URL`, `DIRECT_URL`, `PII_KEY`,
+      `ADMIN_PASSWORD`, `ADMIN_SECRET` y las cinco de PlacetoPay—, no lee ni imprime valores y sale
+      con **1** si falta alguna.
 - [ ] Dominio y accesos listos (§0.1): DNS de `dinamorentacar.co` resolviendo a Vercel (**hecho** el 28-nov-2026), URL de
       notificación `https://www.dinamorentacar.co/api/webhooks/placetopay` registrada en la cuenta de
       producción de Evertec y GitHub App de Vercel autorizada en la org (o decidido que el redeploy
@@ -471,7 +475,12 @@ mostrador.
    Si el redeploy se hace sin `P2P_ENV`, el código ya no cae a `test`: falla con error de configuración (§1, fila 1a). El humo
    del paso 5 confirma que las tres quedaron bien cargadas.
 4. **Redeploy** con las tres variables. Aquí empieza el corte efectivo.
-5. **Humo sin dinero** (5 minutos):
+5. **Humo sin dinero** (5 minutos). La mitad se puede correr de una vez, sin dinero y sin mirar el
+   panel: `ADMIN_PASSWORD=… node scripts/preflight-certificacion.mjs --entorno prod --base
+   https://www.dinamorentacar.co`. Con `--entorno prod` espera `checkout.placetopay.com` y cuenta el
+   aviso «Modo de pruebas» como **rojo**; cubre el SHA desplegado, la home, el login, el host del
+   `processUrl`, el webhook (401 con firma inválida) y su propia reserva desechable con cancelación.
+   Lo de abajo se mira a mano, porque el script no tokeniza ni cobra:
    - `/` responde 200 en el dominio productivo `https://www.dinamorentacar.co` y el checkout ya no
      muestra el aviso «No habrá afectación monetaria» (texto del propio checkout de PlacetoPay).
    - Login admin 200 (`dinamo_admin_session`).
@@ -482,9 +491,11 @@ mostrador.
      producción sin gastar dinero.
 6. **Cobro mínimo real** (§5) sobre la reserva desechable.
 7. **Re-tokenizar A** y avisar a la oficina de B.
-8. **Cierre**: rotar `ADMIN_PASSWORD`, verificar que `CRON_SECRET` esté configurado (la sonda ya exige
-   bearer y `?test=true` solo existe fuera de producción, §1.8), registrar en el handoff el SHA
-   desplegado, la hora de T0 y el resultado del cobro de prueba.
+8. **Cierre**: verificar que `CRON_SECRET` esté configurado (la sonda ya exige bearer y `?test=true`
+   solo existe fuera de producción, §1.8) y registrar en el handoff el SHA desplegado, la hora de T0 y
+   el resultado del cobro de prueba. `ADMIN_PASSWORD` y `ADMIN_SECRET` **no** se rotan ese día —se
+   descartó el 2-dic-2026, `CORTE_PLACETOPAY_T0.md` §1 y §8—, y tampoco se tocan `PII_KEY` ni
+   `DESKTOP_SYNC_TOKEN`.
 
 ---
 
