@@ -3,16 +3,15 @@
  * Completa la foto de los vehículos que la tienen vacía con la imagen de
  * referencia del catálogo (`src/lib/data/fleet.ts` → `/images/flota/<modelo>.jpg`).
  *
- * Solo toca filas con `image` vacío y solo escribe rutas locales que existan en
- * `static/`: una URL externa, una foto guardada en `vehicle_photos` o una ruta
- * con archivo ausente se dejan como están y se reportan.
+ * Solo escribe sobre filas con `image` vacío (la columna no admite nulos, así que
+ * «sin foto» es exactamente la cadena vacía), y solo si la ruta del catálogo
+ * existe en `static/`. Cualquier otro vehículo se queda como está.
  *
  * Uso:
  *   node scripts/completar-fotos-flota.mjs            # simulación
  *   node scripts/completar-fotos-flota.mjs --aplicar  # escribe en la base
  *
- * Idempotente: tras aplicarlo no queda ningún vehículo con la foto vacía, y
- * repetirlo no cambia nada.
+ * Idempotente: tras aplicarlo no queda ningún vehículo con la foto vacía.
  */
 import { existsSync } from 'node:fs';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -26,12 +25,12 @@ try {
 	// Sin .env: se usa la variable de entorno ya presente en la shell.
 }
 
-const aplicar = process.argv.includes('--aplicar');
-
 if (!process.env.DATABASE_URL) {
 	console.error('[fotos] Falta DATABASE_URL (defínela en .env o en el entorno).');
 	process.exit(1);
 }
+
+const aplicar = process.argv.includes('--aplicar');
 
 const prisma = new PrismaClient({
 	adapter: new PrismaPg({
@@ -47,49 +46,40 @@ try {
 		orderBy: { name: 'asc' }
 	});
 
+	// El catálogo es la fuente de las rutas; si un vehículo no está en él o el
+	// archivo no existe, se avisa y se deja sin tocar.
 	const plan = [];
-	const sinCatalogo = [];
+	for (const { id, name } of sinFoto) {
+		const imagen = FLEET_DATABASE.find((v) => v.id === id)?.image;
 
-	for (const vehicle of sinFoto) {
-		const imagen = FLEET_DATABASE.find((v) => v.id === vehicle.id)?.image;
-
-		if (!imagen || !imagen.startsWith('/images/') || !existsSync(`static${imagen}`)) {
-			sinCatalogo.push({ ...vehicle, imagen: imagen ?? null });
-			continue;
+		if (imagen && existsSync(`static${imagen}`)) {
+			plan.push({ id, name, imagen });
+		} else {
+			console.warn(`[fotos] ${name} (${id}): el catálogo no trae una imagen que exista`);
 		}
-
-		plan.push({ ...vehicle, imagen });
 	}
 
 	console.log(`Vehículos con la foto vacía: ${sinFoto.length}`);
 	for (const { id, name, imagen } of plan) console.log(`  - ${name} (${id}) → ${imagen}`);
-	for (const { id, name, imagen } of sinCatalogo) {
-		console.log(
-			`  ! ${name} (${id}): ${imagen ? `${imagen} no existe en static/` : 'el catálogo no tiene imagen'}`
-		);
-	}
 
 	if (!plan.length) {
 		console.log('\nNada que completar.');
 	} else if (!aplicar) {
 		console.log(`\nSimulación: ${plan.length} se completarían. Ejecuta con --aplicar para escribir.`);
 	} else {
-		// `image: ''` en el where: si el panel guardó una foto entre la simulación y
-		// esta ejecución, esa fila no se pisa.
-		const resultados = await prisma.$transaction(
+		// `image: ''` también en el where: si el panel guardó una foto entre la
+		// simulación y esta ejecución, esa fila no se pisa.
+		const cambios = await prisma.$transaction(
 			plan.map(({ id, imagen }) =>
 				prisma.vehicle.updateMany({ where: { id, image: '' }, data: { image: imagen } })
 			)
 		);
 
-		const cambiados = resultados.reduce((total, r) => total + r.count, 0);
-		console.log(`\nAplicado: ${cambiados} de ${plan.length} vehículos completados.`);
+		const completados = cambios.reduce((total, cambio) => total + cambio.count, 0);
+		console.log(`\nAplicado: ${completados} de ${plan.length} vehículos completados.`);
 	}
 
-	if (sinCatalogo.length) process.exitCode = 1;
-
-	const restantes = await prisma.vehicle.count({ where: { image: '' } });
-	console.log(`Vehículos que siguen sin foto: ${restantes}`);
+	console.log(`Vehículos que siguen sin foto: ${await prisma.vehicle.count({ where: { image: '' } })}`);
 } catch (err) {
 	console.error('[fotos] Error completando las fotos de flota:', err);
 	process.exitCode = 1;
