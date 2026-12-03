@@ -6,7 +6,8 @@
  *   1. que el SHA desplegado en Production es el que se va a certificar;
  *   2. que la home responde;
  *   3. que el login de administrador funciona (200 + cookie);
- *   4. que el checkout que abre el pago es el de sandbox (host de PlacetoPay);
+ *   4. que el checkout que abre el pago es el del entorno esperado (host de PlacetoPay):
+ *      sandbox por defecto, producción con `--entorno prod`;
  *   5. que se puede crear y cancelar una reserva desechable;
  *   6. que el webhook existe y rechaza una firma inválida con 401;
  *   7. que hay una notificación entrante real registrada en `SyncLog`
@@ -15,10 +16,15 @@
  * Uso:
  *   ADMIN_PASSWORD=... SYNC_TOKEN=... node scripts/preflight-certificacion.mjs
  *   node scripts/preflight-certificacion.mjs --base http://127.0.0.1:5173 --expected-sha local
+ *   ADMIN_PASSWORD=... node scripts/preflight-certificacion.mjs --entorno prod   # humo de T0
  *
  * Opciones:
  *   --base <url>            Base a probar (por defecto, producción).
  *   --expected-sha <sha>    SHA que debería estar desplegado (por defecto, HEAD local).
+ *   --entorno <test|prod>   Entorno de la pasarela que se espera (por defecto `test`).
+ *                           Con `prod` el host esperado es `checkout.placetopay.com` y el
+ *                           aviso «Modo de pruebas» pasa a ser un ROJO si aparece: es el
+ *                           humo posterior al corte (§4.5 de CORTE_PLACETOPAY_T0.md).
  *   --keep                  No cancela la reserva desechable (solo para depurar).
  *
  * Efectos: crea una reserva real (y un `Customer` con documento sintético) y la deja
@@ -37,6 +43,22 @@ const args = parseArgs(process.argv.slice(2));
 const BASE = String(args.base || 'https://dinamo-rent-a-car.vercel.app').replace(/\/+$/, '');
 const EXPECTED_SHA = String(args['expected-sha'] || localSha() || '');
 const KEEP = Boolean(args.keep);
+const MODO = String(args.entorno || 'test').toLowerCase();
+
+if (MODO !== 'test' && MODO !== 'prod') {
+  console.error(
+    `Entorno no válido: ${args.entorno}. Usa --entorno test (certificación) o --entorno prod (humo posterior al corte).`
+  );
+  process.exit(2);
+}
+
+/** Host que debe devolver `processUrl`, y el que delataría un entorno mal puesto. */
+const HOST_ESPERADO = MODO === 'prod' ? 'checkout.placetopay.com' : 'checkout-test.placetopay.com';
+const HOST_PROHIBIDO = MODO === 'prod' ? 'checkout-test.placetopay.com' : 'checkout.placetopay.com';
+const ETIQUETA_CHECKOUT = MODO === 'prod' ? 'Checkout en producción' : 'Checkout en sandbox';
+const ETIQUETA_AVISO = MODO === 'prod' ? 'Sin aviso de pruebas' : 'Aviso de pruebas en checkout';
+const TITULO = MODO === 'prod' ? 'Preflight del humo posterior al corte' : 'Preflight de certificación';
+
 const PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SYNC_TOKEN = process.env.SYNC_TOKEN || process.env.DESKTOP_SYNC_TOKEN || '';
 const COLOR = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -63,7 +85,7 @@ async function main() {
   await checkInboundNotification();
 
   const cookie = await checkLogin();
-  const reservation = cookie ? await checkCheckoutSandbox() : skipCheckout();
+  const reservation = cookie ? await checkCheckout() : skipCheckout();
   if (cookie) {
     await checkCancel(cookie, reservation);
   } else {
@@ -230,15 +252,15 @@ async function checkLogin() {
 /* --------------------- 3. Reserva, checkout y cancelación --------------------- */
 
 function skipCheckout() {
-  skip('Checkout en sandbox', 'sin sesión admin');
+  skip(ETIQUETA_CHECKOUT, 'sin sesión admin');
   return null;
 }
 
-async function checkCheckoutSandbox() {
+async function checkCheckout() {
   const vehicles = await request('/api/vehicles');
   const vehicle = vehicles.json?.vehicles?.[0];
   if (!vehicle) {
-    skip('Checkout en sandbox', 'no se pudo leer un vehículo disponible');
+    skip(ETIQUETA_CHECKOUT, 'no se pudo leer un vehículo disponible');
     return null;
   }
 
@@ -285,7 +307,7 @@ async function checkCheckoutSandbox() {
 
   const processUrl = session.json?.processUrl;
   if (!processUrl) {
-    fail('Checkout en sandbox', `${session.status}: sin processUrl (${JSON.stringify(session.json).slice(0, 120)})`);
+    fail(ETIQUETA_CHECKOUT, `${session.status}: sin processUrl (${JSON.stringify(session.json).slice(0, 120)})`);
     return reservation;
   }
 
@@ -296,23 +318,36 @@ async function checkCheckoutSandbox() {
     /* host queda vacío */
   }
 
-  if (host === 'checkout-test.placetopay.com') {
-    pass('Checkout en sandbox', `processUrl en ${host}`);
-  } else if (host === 'checkout.placetopay.com') {
-    fail('Checkout en sandbox', `processUrl en ${host} — P2P_ENV=prod: NO es una sesión de pruebas`);
+  if (host === HOST_ESPERADO) {
+    pass(ETIQUETA_CHECKOUT, `processUrl en ${host}`);
+  } else if (host === HOST_PROHIBIDO) {
+    fail(
+      ETIQUETA_CHECKOUT,
+      MODO === 'prod'
+        ? `processUrl en ${host} — P2P_ENV sigue en test: NO es una sesión de producción`
+        : `processUrl en ${host} — P2P_ENV=prod: NO es una sesión de pruebas`
+    );
   } else {
-    fail('Checkout en sandbox', `host inesperado: ${host || processUrl}`);
+    fail(ETIQUETA_CHECKOUT, `host inesperado: ${host || processUrl}`);
   }
 
   // El aviso «Modo de pruebas / No habrá afectación monetaria» lo pinta el checkout
-  // de PlacetoPay. Si es una SPA, el HTML servido no lo trae: eso es OMITIDO, no ROJO.
+  // de PlacetoPay, así que el sentido depende del modo: en sandbox debe estar, y en
+  // producción su presencia es un ROJO (esa cuenta o ese host no son de producción).
+  // Si es una SPA, el HTML servido no lo trae: en test la ausencia no prueba nada.
   const checkout = await request(processUrl, {}, 20000);
+  const avisoDePruebas = /afectaci[oó]n monetaria|modo de pruebas/i.test(checkout.text);
+
   if (checkout.status !== 200) {
-    skip('Aviso de pruebas en checkout', `el checkout respondió ${checkout.status}; ábrelo a mano`);
-  } else if (/afectaci[oó]n monetaria|modo de pruebas/i.test(checkout.text)) {
-    pass('Aviso de pruebas en checkout', 'texto de sandbox presente en el HTML');
+    skip(ETIQUETA_AVISO, `el checkout respondió ${checkout.status}; ábrelo a mano`);
+  } else if (MODO === 'prod' && avisoDePruebas) {
+    fail(ETIQUETA_AVISO, 'el checkout muestra el aviso de pruebas: esa sesión no es de producción');
+  } else if (MODO === 'prod') {
+    pass(ETIQUETA_AVISO, 'el HTML no trae el aviso de pruebas');
+  } else if (avisoDePruebas) {
+    pass(ETIQUETA_AVISO, 'texto de sandbox presente en el HTML');
   } else {
-    skip('Aviso de pruebas en checkout', 'no aparece en el HTML: lo renderiza el checkout SPA, ábrelo a mano');
+    skip(ETIQUETA_AVISO, 'no aparece en el HTML: lo renderiza el checkout SPA, ábrelo a mano');
   }
 
   return reservation;
@@ -447,7 +482,7 @@ function padStatus(status) {
 function printReport() {
   const checkWidth = Math.max(...rows.map((r) => r.check.length), 'Comprobación'.length);
 
-  console.log(`\nPreflight de certificación — ${BASE}`);
+  console.log(`\n${TITULO} — ${BASE}`);
   console.log(`${'Comprobación'.padEnd(checkWidth)}  ${'Estado'.padEnd(STATUS_WIDTH)}  Detalle`);
   console.log(`${'-'.repeat(checkWidth)}  ${'-'.repeat(STATUS_WIDTH)}  ${'-'.repeat(40)}`);
   for (const row of rows) {
@@ -459,7 +494,9 @@ function printReport() {
   console.log(
     `\n${rows.length - red - skipped} en verde, ${red} en rojo, ${skipped} omitidas.` +
       (red
-        ? ' No se empieza la sesión con un rojo.'
+        ? MODO === 'prod'
+          ? ' No se da por bueno el corte con un rojo.'
+          : ' No se empieza la sesión con un rojo.'
         : skipped
           ? ' Preflight incompleto: las omitidas hay que mirarlas a mano.'
           : '')
@@ -471,6 +508,13 @@ function printReport() {
       'en `/api/sync`), los límites por IP del analista, ni que el build sea el\n' +
       'certificado cuando no hay `gh` autenticado para leer el deployment.'
   );
+  if (MODO === 'prod') {
+    console.log(
+      'En producción el aviso de pruebas solo se puede comprobar si el checkout sirve\n' +
+        'HTML: su ausencia no prueba nada, el host sí. El cobro mínimo real sigue siendo\n' +
+        'un paso manual (§5 del plan).'
+    );
+  }
 
   process.exitCode = red ? 1 : skipped ? 2 : 0;
 }
