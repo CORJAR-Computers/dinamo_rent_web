@@ -229,6 +229,15 @@ ni el CVV estaban escritos en ningún documento—.
   ORDER BY "createdAt" DESC LIMIT 5;
   ```
 
+**Ojo con el preflight al día siguiente.** `node scripts/preflight-certificacion.mjs`
+solo acepta una notificación que haya llegado en las **últimas 24 h**, contadas
+desde `SyncLog.createdAt` —cuándo llegó— y no desde la fecha de la reserva: por
+eso una multa notificada 15 días después de su sesión sí cuenta como evidencia.
+Si la prueba se hizo ayer y hoy se vuelve a pasar el script, esa línea ya no vale
+y `Notificación entrante` sale **OMITIDO** con su edad: no es un fallo ni el
+webhook roto, es que falta evidencia fresca (se paga una sesión nueva o se pide
+reenvío, más arriba).
+
 **Si no llega.**
 1. Pedir al analista que reenvíe la notificación de ese `requestId` desde su
    consola y mirar Vercel → Logs.
