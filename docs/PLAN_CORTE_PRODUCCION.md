@@ -277,6 +277,101 @@ si `migrate status` o `migrate diff` vuelven a señalar ese bloque, se ignora.
 
 ---
 
+## 0.3 Si los datos llegan como base nueva
+
+> **Cuándo aplica.** Cuando los datos de producción lleguen como **otra base** —un dump restaurado, una
+> base que cree el comercio, una Neon nueva— y no como el estado de la que hoy sirve
+> `www.dinamorentacar.co`. El resto del plan (§4 y §7) asume la misma base; aquí va sólo lo que cambia,
+> y todo se ejecuta **antes** de la secuencia de T0.
+
+**Lo que trae la base decide qué correr.**
+
+| Si la base nueva trae… | Qué correr | Cómo se comprueba |
+|---|---|---|
+| Datos personales en claro (`docNumber` sin `enc:v1:`) | backfill de §0.2.4 | los seis conteos en 0 |
+| Datos ya cifrados (dump de la base actual) | nada de PII, pero **con la misma `PII_KEY`** | los seis conteos en 0 |
+| Fotos como data URL en `vehicles.image` | `scripts/migrar-fotos-flota.mjs --aplicar` | ningún `image LIKE 'data:%'` |
+| Vehículos con `image` vacío | `scripts/completar-fotos-flota.mjs --aplicar` | ningún `image = ''` |
+| `docNumberHash` / `customerEmailHash` en `NULL` | backfill; los choques se fusionan a mano | `conflictos` del backfill |
+
+**Orden (no se puede invertir).**
+
+1. **`PII_KEY`, antes de todo lo demás.** Con `NODE_ENV=production` y sin clave,
+   `src/lib/server/pii.ts` falla cerrado: clientes y reservas responden **500**. Los dos casos no son
+   el mismo: si la base nueva trae los datos **en claro**, éste es el único momento en que rotar la
+   clave sale gratis —no hay nada cifrado que quede ilegible— y el valor nuevo se copia al gestor de
+   secretos del comercio ese mismo día; si la base es un **dump de la actual**, hay que cargar **la
+   misma clave**, porque GCM no la guarda y con otra las filas cifradas responden «No se pudo
+   descifrar un dato personal: revisa PII_KEY».
+2. **`DIRECT_URL` y `DATABASE_URL` de la base nueva en Production**, y el mismo par en Preview (Preview
+   apunta a la misma base). Es el cambio que decide contra qué base trabaja todo lo demás, y se hace
+   por stdin con `vercel env add … --force --sensitive`, nunca con `env rm` + `env add` (§0.2).
+3. **`npx prisma migrate deploy` contra `DIRECT_URL`.** Son **11 migraciones**: `20261130120000_pii_cifrado`
+   añade los índices ciegos y retira los de `docNumber`, y `20261202120000_vehicle_photos` es la que
+   crea `vehicle_photos`. El build de Vercel no migra. ⚠️ La lección de §0.2 sigue vigente: entre la
+   migración y el deploy de código hay un tramo en el que el build viejo pierde el índice que necesita
+   (`upsert where docNumber` → `42P10`), así que esta ventana se abre con **tráfico nulo** o se
+   despliega primero el código que tolera el índice ausente.
+4. **Backfill PII hasta `restantes` 0** — si la base trae datos en claro, y desde luego si el dump es
+   anterior al 1-dic-2026: `POST /api/admin/pii/cifrar?dryRun=true` para ver el volumen y después
+   `?lote=500`, repitiendo hasta que `clientes.restantes` y `reservas.restantes` sean 0. Es idempotente
+   y sin sesión de administrador responde 401. Los choques de `docNumberHash` van en `conflictos` y se
+   fusionan a mano; no se resuelven reintentando.
+5. **Comprobación de los seis conteos** (solo lectura, sin datos personales). Los seis tienen que dar
+   **0**:
+
+```sql
+SELECT count(*) FILTER (WHERE "docNumber" <> '' AND "docNumber" NOT LIKE 'enc:v1:%') AS clientes_en_claro,
+       count(*) FILTER (WHERE "docNumber" <> '' AND "docNumberHash" IS NULL)       AS clientes_sin_hash
+FROM customers;
+
+SELECT count(*) FILTER (WHERE "customerEmail" <> '' AND "customerEmail" NOT LIKE 'enc:v1:%')    AS correos_en_claro,
+       count(*) FILTER (WHERE "customerEmail" <> '' AND "customerEmailHash" IS NULL)            AS correos_sin_hash,
+       count(*) FILTER (WHERE "customerIdNumber" <> '' AND "customerIdNumber" NOT LIKE 'enc:v1:%') AS cedulas_en_claro,
+       count(*) FILTER (WHERE "customerIdNumber" <> '' AND "customerIdNumberHash" IS NULL)     AS cedulas_sin_hash
+FROM reservations;
+```
+
+   El `<> ''` no es adorno: el cliente de mostrador sin cédula no tiene índice ciego y nunca lo tendrá,
+   así que sin ese filtro el contador no llega a 0 y parece que el barrido se quedó a medias (§0.2).
+6. **Fotos, según lo que traiga la base.** El código ya **no** tiene fallback: `resolverFotoVehiculo`
+   solo lee `vehicle_photos` y la home usa `vehicles.image` tal cual. Por eso una fila con data URL no
+   se arregla sola: su endpoint responde **404** y el data URL entero vuelve a viajar en el HTML de la
+   home, que era justo lo que se quitó.
+   - **Con data URL** → `node scripts/migrar-fotos-flota.mjs` (simulación, no escribe) y, con la lista a
+     la vista, `--aplicar`. Mueve los bytes a `vehicle_photos` y deja `image` en
+     `/api/vehicles/<id>/imagen?v=<hash>`. Es idempotente y escribe condicionado a que `image` siga
+     siendo el mismo data URL: si el panel edita ese vehículo entretanto, se informa como «cambiado
+     entretanto» y se reintenta en la siguiente vuelta.
+   - **Con `image` vacío** (lo habitual en un dump viejo: la columna no admite nulos, «sin foto» es `''`)
+     → `node scripts/completar-fotos-flota.mjs` y luego `--aplicar`; rellena desde el catálogo de
+     `src/lib/data/fleet.ts` (`/images/flota/<modelo>.jpg`) sólo si el archivo existe en `static/`.
+   - **El resto no se toca**: los vehículos con foto externa o ruta del repo se quedan como están y su
+     endpoint responde **404** a propósito.
+
+   ```sql
+   SELECT count(*) FILTER (WHERE "image" LIKE 'data:%') AS heredadas,
+          count(*) FILTER (WHERE "image" = '')          AS sin_foto
+   FROM vehicles;
+   ```
+
+   Ambos en 0. Después, sobre un vehículo con fila en `vehicle_photos`:
+   `curl -sS -o /dev/null -D - https://www.dinamorentacar.co/api/vehicles/<id>/imagen` → **200** con
+   `ETag` y `Cache-Control: … immutable`, y **304** al repetir con `If-None-Match`.
+7. **Preflight de variables**: `node scripts/preflight-env-produccion.mjs`, después de cambiar
+   `DATABASE_URL`/`DIRECT_URL`. Confirma por nombre que las diez requeridas siguen presentes —nunca
+   imprime valores— y sale con **1** si falta alguna.
+8. **Y sólo entonces**, el inventario de §7 y la secuencia de T0 (§4). El respaldo de §4.1 tiene que
+   ser una rama de **esa** base, no de la anterior.
+
+> ⚠️ **Antes de migrar, mirar `_prisma_migrations`.** Si la base llega con tablas pero sin historial
+> de migraciones, `migrate deploy` falla con **P3005** («la base no está vacía»); si llega con un
+> historial de otra versión del esquema, puede no aplicar nada y dejar el esquema a medias. En los dos
+> casos se decide con `npx prisma migrate status` contra `DIRECT_URL` **antes** de tocar nada, y el
+> baseline se resuelve aparte, no sobre la marcha en plena ventana de corte.
+
+---
+
 ## 1. Qué cambia exactamente (hechos del código)
 
 | # | Hecho | Consecuencia operativa |
