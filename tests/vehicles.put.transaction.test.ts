@@ -141,13 +141,24 @@ describe.skipIf(!esPostgresLocal)('PUT /api/vehicles/[id] — transacción de la
 		expect(Buffer.from(foto?.data ?? []).equals(Buffer.from(BYTES_FOTO))).toBe(true);
 	});
 
-	it('sin conflicto sí aplica el cambio y borra la foto sobrante', async () => {
-		const respuesta = await put(idConFoto, { image: '/images/flota/onix.jpg' });
+	it('sin conflicto sí aplica el cambio, guarda el resto de campos y borra la foto', async () => {
+		const plateNuevo = `${plateConflicto}N`;
+		const respuesta = await put(idConFoto, {
+			image: '/images/flota/onix.jpg',
+			plate: plateNuevo.toLowerCase(),
+			units: 3,
+			features: ['Aire Acondicionado', 'Bluetooth']
+		});
 
 		expect(respuesta.status).toBe(200);
 
 		const vehiculo = await prisma.vehicle.findUnique({ where: { id: idConFoto } });
 		expect(vehiculo?.image).toBe('/images/flota/onix.jpg');
+		// El PUT actualiza el vehículo entero: si un campo deja de copiarse a
+		// `updateData`, el panel guarda el resto y descarta ese en silencio.
+		expect(vehiculo?.plate).toBe(plateNuevo);
+		expect(vehiculo?.units).toBe(3);
+		expect(vehiculo?.features).toEqual(['Aire Acondicionado', 'Bluetooth']);
 		expect(await prisma.vehiclePhoto.count({ where: { vehicleId: idConFoto } })).toBe(0);
 	});
 });
