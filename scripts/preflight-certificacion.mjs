@@ -59,6 +59,8 @@ const TITULO = MODO === 'prod' ? 'Preflight del humo posterior al corte' : 'Pref
 
 const PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SYNC_TOKEN = process.env.SYNC_TOKEN || process.env.DESKTOP_SYNC_TOKEN || '';
+/** Cuántas notificaciones se piden a `/api/sync`; el máximo del endpoint es 100. */
+const RECENT_LIMIT = 10;
 const COLOR = process.stdout.isTTY && !process.env.NO_COLOR;
 
 const rows = [];
@@ -176,13 +178,15 @@ async function checkWebhookSignature() {
 
 /**
  * Evidencia de una notificación REAL de Evertec: una línea `[Webhook Evertec]` en
- * `SyncLog`. Se lee por `/api/sync` (últimas 10 líneas) con el token del mostrador,
- * porque el preflight no tiene acceso a la base. Si no hay token o no hay línea, se
- * omite con la instrucción exacta: eso no es un fallo del script.
+ * `SyncLog`. Se lee por `/api/sync` con el token del mostrador, porque el preflight
+ * no tiene acceso a la base. Si no hay token o no hay línea, se omite con la
+ * instrucción exacta: eso no es un fallo del script.
  *
- * La línea tiene que ser reciente: estar entre las últimas 10 no basta, porque diez
- * movimientos del panel pueden dejarla ahí durante días y el verde diría que Evertec
- * está llamando cuando no ha llamado nadie.
+ * La ventana se pide filtrada en servidor (`solo=webhook`): con la actividad del
+ * panel, diez líneas cualesquiera se quedaban sin notificaciones y la comprobación
+ * salía OMITIDO por falta de muestras. Aun así, estar en la ventana no basta: la
+ * línea tiene que haber llegado dentro del límite de antigüedad, o el verde diría
+ * que Evertec está llamando cuando no ha llamado nadie.
  */
 async function checkInboundNotification() {
   if (!SYNC_TOKEN) {
@@ -193,7 +197,9 @@ async function checkInboundNotification() {
     return;
   }
 
-  const res = await request('/api/sync', { headers: { Authorization: `Bearer ${SYNC_TOKEN}` } });
+  const res = await request(`/api/sync?recent=${RECENT_LIMIT}&solo=webhook`, {
+    headers: { Authorization: `Bearer ${SYNC_TOKEN}` },
+  });
   const recent = Array.isArray(res.json?.recent) ? res.json.recent : null;
 
   if (res.status !== 200 || !recent) {
@@ -201,7 +207,13 @@ async function checkInboundNotification() {
     return;
   }
 
-  reportar('Notificación entrante', decidirNotificacion({ recientes: recent }));
+  reportar(
+    'Notificación entrante',
+    decidirNotificacion({
+      recientes: recent,
+      ventana: `las ${RECENT_LIMIT} últimas notificaciones de Evertec`,
+    })
+  );
 }
 
 /* ------------------------------- 2. Login ------------------------------- */
