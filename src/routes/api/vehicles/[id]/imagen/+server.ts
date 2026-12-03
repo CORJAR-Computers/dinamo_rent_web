@@ -22,6 +22,11 @@ import {
 const CACHE_INMUTABLE =
 	'public, max-age=31536000, s-maxage=31536000, stale-while-revalidate=86400, immutable';
 
+// 404 y no 302: este endpoint sólo sirve bytes de `vehicle_photos`, y si el
+// vehículo tiene una foto estática o externa su `image` ya apunta a la fuente
+// directa, así que nadie debería pedirla aquí. Un redirect obligaría a cachear
+// en dos saltos y con `Cache-Control` mutable (el 302 se cachea por defecto);
+// no restaurar el 302: el 404 es el contrato.
 const sinFoto = () => new Response('Foto no encontrada', { status: 404 });
 
 export const GET: RequestHandler = async ({ params, request }) => {
