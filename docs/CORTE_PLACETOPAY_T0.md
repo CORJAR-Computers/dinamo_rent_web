@@ -395,6 +395,13 @@ manuales.
 > sandbox y falla a propósito —«P2P_ENV=prod: NO es una sesión de pruebas»— si el checkout abre en
 > `checkout.placetopay.com`. Después de T0 hay que pasarle `--entorno prod`, que es el modo que espera
 > el host de producción y da el aviso de pruebas por rojo (#94).
+>
+> **La notificación entrante caduca a las 24 h.** El preflight solo acepta una línea `[Webhook Evertec]`
+> de las **últimas 24 h**, contadas desde que llegó (`SyncLog.createdAt`), no desde la fecha de la
+> reserva —una multa puede notificarse 15 días después de su sesión y esa línea sí cuenta—. Si el humo
+> se hace al día siguiente de haber probado el webhook, esa notificación ya no vale y la comprobación
+> sale **OMITIDO** con su edad: no es un fallo, hay que provocar una nueva (runbook §4, «Notificación
+> entrante real») o pedir reenvío.
 
 **4.1 El sitio responde por el dominio del comercio**
 
