@@ -18,13 +18,17 @@ import { hashFoto } from '../src/lib/server/imageData.js';
 type Obj = Record<string, unknown>;
 
 const state = vi.hoisted(() => ({
-	fila: null as Obj | null
+	fila: null as Obj | null,
+	fallo: null as Error | null
 }));
 
 vi.mock('#lib/server/db.js', () => ({
 	prisma: {
 		vehicle: {
-			findUnique: async () => state.fila
+			findUnique: async () => {
+				if (state.fallo) throw state.fallo;
+				return state.fila;
+			}
 		}
 	}
 }));
@@ -48,6 +52,7 @@ const pedir = (id = 'cm3vehiculo123', ifNoneMatch?: string) =>
 
 beforeEach(() => {
 	state.fila = null;
+	state.fallo = null;
 });
 
 describe('GET /api/vehicles/[id]/imagen — foto guardada', () => {
@@ -145,6 +150,28 @@ describe('GET /api/vehicles/[id]/imagen — foto heredada en la columna', () => 
 
 		expect(res.headers.get('content-type')).toBe('image/jpeg');
 		expect(res.headers.get('etag')).toBe(`"${hashFoto(otrosBytes)}"`);
+	});
+});
+
+describe('GET /api/vehicles/[id]/imagen — fallo de la base', () => {
+	it('responde 503 con un mensaje genérico, sin filtrar el error de Prisma', async () => {
+		// El error real lleva la cadena de conexión: nada de eso puede salir al cliente.
+		state.fallo = new Error(
+			'Connection failed: postgresql://app:secreto@db.interno:5432/neondb no responde'
+		);
+		const logServidor = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		const res = await pedir('cm3vehiculo123');
+		const cuerpo = await res.text();
+
+		expect(res.status).toBe(503);
+		expect(cuerpo).toBe('Foto no disponible');
+		expect(cuerpo).not.toContain('secreto');
+		expect(cuerpo).not.toContain('postgresql://');
+		expect(cuerpo).not.toContain('db.interno');
+		expect(cuerpo).not.toContain('Connection failed');
+		// El detalle sí queda en el log del servidor, donde no lo ve el cliente.
+		expect(logServidor).toHaveBeenCalled();
 	});
 });
 
