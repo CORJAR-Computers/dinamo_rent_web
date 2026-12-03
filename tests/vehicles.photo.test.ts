@@ -130,9 +130,8 @@ describe('decidirAccionFoto — guardar desde el panel', () => {
 });
 
 describe('resolverFotoVehiculo — qué sirve el endpoint', () => {
-	it('prefiere la foto guardada en la tabla', () => {
+	it('entrega la foto guardada en la tabla', () => {
 		const foto = resolverFotoVehiculo({
-			image: 'https://images.unsplash.com/photo-1',
 			photo: { data: BYTES_WEBP, contentType: 'image/webp' }
 		});
 
@@ -140,19 +139,8 @@ describe('resolverFotoVehiculo — qué sirve el endpoint', () => {
 		expect(Array.from(foto?.bytes ?? [])).toEqual(Array.from(BYTES_WEBP));
 	});
 
-	it('sirve una foto heredada que aún está como data URL en la columna', () => {
-		const foto = resolverFotoVehiculo({ image: WEBP_VALIDA, photo: null });
-
-		expect(foto?.contentType).toBe('image/webp');
-		expect(foto?.bytes.length).toBe(BYTES_WEBP.length);
-	});
-
-	it('no sirve nada para una ruta del repo, una URL externa o una imagen vacía', () => {
-		expect(resolverFotoVehiculo({ image: '/images/flota/rio.jpg', photo: null })).toBeNull();
-		expect(
-			resolverFotoVehiculo({ image: 'https://images.unsplash.com/photo-1', photo: null })
-		).toBeNull();
-		expect(resolverFotoVehiculo({ image: '', photo: null })).toBeNull();
+	it('no sirve nada cuando el vehículo no tiene foto guardada', () => {
+		expect(resolverFotoVehiculo({ photo: null })).toBeNull();
 	});
 });
 

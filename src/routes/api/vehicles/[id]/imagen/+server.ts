@@ -44,10 +44,7 @@ export const GET: RequestHandler = async ({ params, request }) => {
 	try {
 		datos = await prisma.vehicle.findUnique({
 			where: { id },
-			select: {
-				image: true,
-				photo: { select: { data: true, contentType: true } }
-			}
+			select: { photo: { select: { data: true, contentType: true } } }
 		});
 	} catch (err) {
 		console.error(`Error leyendo la foto del vehículo ${id}:`, err);

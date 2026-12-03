@@ -31,13 +31,6 @@ const MAX_DATA_URL_CHARS = 2_000_000;
  */
 export const MAX_BYTES_FOTO_VEHICULO = 400 * 1024;
 
-/**
- * Tope para una foto heredada, todavía como data URL en `vehicles.image`: se
- * guardó cuando no había límite propio, así que solo se acota a lo que ya
- * aceptaba la validación general.
- */
-const MAX_BYTES_FOTO_HEREDADA = 2_000_000;
-
 /** Foto ya decodificada, lista para guardarse en `vehicle_photos`. */
 export interface FotoVehiculo {
 	bytes: Uint8Array<ArrayBuffer>;
@@ -244,26 +237,20 @@ export function validarImagenVehiculo(valor: unknown, campo = 'image'): ImagenVa
 
 /** Lo que la base tiene de la foto de un vehículo. */
 export interface DatosFotoVehiculo {
-	image: string;
 	photo: { data: Uint8Array; contentType: string } | null;
 }
 
 /**
  * Foto que debe responder `/api/vehicles/[id]/imagen`: la guardada en
- * `vehicle_photos` o, en vehículos anteriores a la migración, la que aún vive
- * como data URL en la columna. `null` cuando no hay nada que servir.
+ * `vehicle_photos`. `null` cuando no hay nada que servir.
  */
 export function resolverFotoVehiculo(datos: DatosFotoVehiculo): FotoVehiculo | null {
-	if (datos.photo) {
-		return {
-			bytes: new Uint8Array(datos.photo.data),
-			contentType: datos.photo.contentType
-		};
-	}
+	if (!datos.photo) return null;
 
-	if (!datos.image.startsWith('data:')) return null;
-
-	return decodificarImagenDataUrl(datos.image, MAX_BYTES_FOTO_HEREDADA, 'image').foto;
+	return {
+		bytes: new Uint8Array(datos.photo.data),
+		contentType: datos.photo.contentType
+	};
 }
 
 /** Qué hacer con `vehicles.image` cuando el panel manda una foto. */
