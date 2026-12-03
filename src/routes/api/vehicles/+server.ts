@@ -1,7 +1,7 @@
 import { type RequestHandler } from '@sveltejs/kit';
 import { prisma } from '#lib/server/db.js';
 import { isUserAdmin } from '#lib/server/adminAuth.js';
-import { validarImagenVehiculo } from '#lib/server/imageData.js';
+import { decidirAccionFoto, validarImagenVehiculo } from '#lib/server/imageData.js';
 import { guardarFotoVehiculo } from '#lib/server/vehiclePhoto.js';
 import type { VehicleCategory, Transmission, FuelType } from '#generated/client.js';
 
@@ -83,44 +83,45 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			return Response.json({ ok: false, message: imagen.error, field: 'image' }, { status: 400 });
 		}
 
-		const vehicle = await prisma.vehicle.create({
-			data: {
-				name: data.name.trim(),
-				brand: data.brand ? data.brand.trim() : data.name.split(' ')[0],
-				category: normalizeCategory(data.category),
-				categoryLabel: data.categoryLabel || `${data.category || 'Automóvil'} • 2024`,
-				badge: data.badge || '',
-				transmission: normalizeTransmission(data.transmission),
-				fuelType: normalizeFuel(data.fuelType),
-				seats: Number(data.seats) || 5,
-				doors: Number(data.doors) || 4,
-				ac: data.ac !== undefined ? Boolean(data.ac) : true,
-				luggage: data.luggage || '2 Maletas Grandes',
-				pricePerDay: Math.round(Number(data.pricePerDay)),
-				deposit: Math.round(Number(data.deposit) || 1000000),
-				// Una foto subida desde el disco no entra en la columna: sus bytes van a
-				// `vehicle_photos` y abajo se sustituye por la URL del endpoint.
-				image: imagen.foto ? IMAGEN_POR_DEFECTO : (imagen.valor ?? IMAGEN_POR_DEFECTO),
-				features: Array.isArray(data.features) ? data.features : ['Aire Acondicionado', 'Bluetooth'],
-				plate: data.plate ? data.plate.toUpperCase().trim() : null,
-				units: Math.max(1, Math.round(Number(data.units) || 1)),
-				available: data.available !== undefined ? Boolean(data.available) : true
-			}
+		const accion = decidirAccionFoto(imagen, IMAGEN_POR_DEFECTO);
+		const imageInicial = accion.tipo === 'reemplazar' ? accion.image : IMAGEN_POR_DEFECTO;
+
+		const vehicle = await prisma.$transaction(async (tx) => {
+			const creado = await tx.vehicle.create({
+				data: {
+					name: data.name.trim(),
+					brand: data.brand ? data.brand.trim() : data.name.split(' ')[0],
+					category: normalizeCategory(data.category),
+					categoryLabel: data.categoryLabel || `${data.category || 'Automóvil'} • 2024`,
+					badge: data.badge || '',
+					transmission: normalizeTransmission(data.transmission),
+					fuelType: normalizeFuel(data.fuelType),
+					seats: Number(data.seats) || 5,
+					doors: Number(data.doors) || 4,
+					ac: data.ac !== undefined ? Boolean(data.ac) : true,
+					luggage: data.luggage || '2 Maletas Grandes',
+					pricePerDay: Math.round(Number(data.pricePerDay)),
+					deposit: Math.round(Number(data.deposit) || 1000000),
+					image: imageInicial,
+					features: Array.isArray(data.features) ? data.features : ['Aire Acondicionado', 'Bluetooth'],
+					plate: data.plate ? data.plate.toUpperCase().trim() : null,
+					units: Math.max(1, Math.round(Number(data.units) || 1)),
+					available: data.available !== undefined ? Boolean(data.available) : true
+				}
+			});
+
+			// La foto necesita el id del vehículo, que solo existe tras el create: se
+			// guarda y se apunta `image` a su URL en la misma transacción.
+			if (accion.tipo !== 'guardar') return creado;
+
+			const image = await guardarFotoVehiculo(tx, creado.id, accion.foto);
+			return tx.vehicle.update({ where: { id: creado.id }, data: { image } });
 		});
-
-		// La foto necesita el id del vehículo, que solo existe después del create.
-		const imageFinal = imagen.foto
-			? await guardarFotoVehiculo(vehicle.id, imagen.foto)
-			: vehicle.image;
-
-		if (imageFinal !== vehicle.image) {
-			await prisma.vehicle.update({ where: { id: vehicle.id }, data: { image: imageFinal } });
-		}
 
 		return Response.json({
 			ok: true,
 			message: 'Vehículo creado exitosamente.',
-			vehicle: { ...vehicle, image: imageFinal }
+			vehicle
 		});
 	} catch (err) {
 		console.error('Error en POST /api/vehicles:', err);
