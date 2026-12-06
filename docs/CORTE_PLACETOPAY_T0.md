@@ -464,16 +464,21 @@ de hoy está llena de tokens `CANCELADO` y ahí ese código es el esperado.
 
 **4.6 La sonda sigue autenticada**
 
-El `.env` local **no tiene `CRON_SECRET`** (`ADMIN_PASSWORD`, `ADMIN_SECRET`, `DATABASE_URL`,
-`DESKTOP_SYNC_TOKEN`, `DIRECT_URL`, `NODE_ENV`, más `P2P_ENV`, `P2P_LOGIN`, `P2P_TRAN_KEY`,
-`P2P_RETURN_URL` y `P2P_NOTIFICATION_URL` de sandbox), así que la cabecera va con
-`DESKTOP_SYNC_TOKEN`, que la sonda también acepta:
+La sonda **solo** acepta `CRON_SECRET`: `DESKTOP_SYNC_TOKEN` ya no la dispara. Son dos
+credenciales de alcance distinto y se separaron a propósito —el token del mostrador lee
+reservas con datos de tarjeta y PII, así que no debe además ejecutar tareas que mueven
+pagos—. El `.env` local no tiene `CRON_SECRET` (`ADMIN_PASSWORD`, `ADMIN_SECRET`,
+`DATABASE_URL`, `DESKTOP_SYNC_TOKEN`, `DIRECT_URL`, `NODE_ENV`, más `P2P_ENV`, `P2P_LOGIN`,
+`P2P_TRAN_KEY`, `P2P_RETURN_URL` y `P2P_NOTIFICATION_URL` de sandbox), así que se trae de
+Vercel a un fichero temporal, sin imprimirlo:
 
 ```bash
-set -a; . ./.env; set +a           # no imprime nada
+vercel env pull .env.vercel --environment=production   # escribe el fichero, no lo muestra
+set -a; . ./.env.vercel; set +a
 curl -sS -w '\n%{http_code}\n' \
-  -H "Authorization: Bearer $DESKTOP_SYNC_TOKEN" \
+  -H "Authorization: Bearer $CRON_SECRET" \
   https://www.dinamorentacar.co/api/cron/p2p-check-pending
+rm -f .env.vercel
 ```
 
 Esperado **`200`** y este JSON:
@@ -485,7 +490,8 @@ Esperado **`200`** y este JSON:
 
 - Sin cabecera debe dar **`401`** con `{"ok":false,"error":"No autorizado para ejecutar la sonda."}`. Esa
   es la prueba negativa; con `$CRON_SECRET` vacío también da `401`, y en pleno corte eso se leería como
-  una sonda rota, que no es el caso.
+  una sonda rota, que no es el caso. Un `401` con `DESKTOP_SYNC_TOKEN` es lo **esperado** desde el
+  cambio de alcance: no es un fallo, es la prueba de que la separación funciona.
 - `?test=true` **no** sirve en producción: el atajo solo vale con `NODE_ENV` distinto de `production`.
 - **`processedCount: 0` es normal**: hay pagos `PENDIENTE` en base y el barrido no los toma como
   candidatos, así que un `200` con `results: []` no significa que la sonda no esté mirando nada.

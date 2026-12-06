@@ -149,7 +149,7 @@ código anterior ignora la columna.
 | `prisma/migrations/20261129120000_sync_feed_health/` | `SYSTEM` en el enum de `SyncLog` |
 | `src/lib/server/syncEvents.ts` | `OPERATIONAL_STATUSES`, `nextSyncRevision`, `bumpSyncRevision` |
 | `src/lib/server/feedHealth.ts` | `registrarFalloFeed`, `estadoFeed`, `registrarSaludFeed` |
-| `src/lib/server/cronAuth.ts` | `isCronAuthorized` (`CRON_SECRET`, `DESKTOP_SYNC_TOKEN`, `?test=true` fuera de producción) |
+| `src/lib/server/cronAuth.ts` | `isCronAuthorized` (`CRON_SECRET` y nada más; `DESKTOP_SYNC_TOKEN` se retiró por alcance, `?test=true` fuera de producción) |
 | `src/routes/api/sync/events/+server.ts` | el feed |
 | `src/routes/api/cron/sync-feed-health/+server.ts` | 200 / 503 / 401 / 500 |
 | `src/routes/api/webhooks/placetopay/+server.ts` | token + revisión en una transacción |
