@@ -342,19 +342,38 @@ describePg('fotos del expediente — Postgres real', () => {
     };
     await crearReserva('DIN-2026-GRANDE', grandes);
 
+    /**
+     * Cronometra la ruta y deja constancia del tamaño del JSON: es la medición
+     * ejecutable del coste de ida y vuelta con las tres fotos de 2 MB.
+     */
+    async function medir(etiqueta: string, peticion: () => Promise<Response>) {
+      const inicio = performance.now();
+      const respuesta = await peticion();
+      const texto = await respuesta.text();
+      const ms = performance.now() - inicio;
+      console.log(
+        `[medición] ${etiqueta}: ${ms.toFixed(0)} ms, ${texto.length} bytes de JSON`
+      );
+      return { status: respuesta.status, cuerpo: JSON.parse(texto) as Obj };
+    }
+
     // 1. `/api/sync?code=…` — la ruta de documentos que usa el mostrador.
-    const porCodigo = await syncGet(request('/api/sync?code=DIN-2026-GRANDE'));
+    const porCodigo = await medir('GET /api/sync?code=', () =>
+      syncGet(request('/api/sync?code=DIN-2026-GRANDE'))
+    );
     expect(porCodigo.status).toBe(200);
-    const una = ((await porCodigo.json()) as { reservation: Reserva }).reservation;
+    const una = (porCodigo.cuerpo as { reservation: Reserva }).reservation;
     for (const campo of ['docPhotoUrl', 'licensePhotoUrl', 'signatureDataUrl'] as const) {
       expect(una[campo].length, campo).toBe(grandes[campo].length);
       expect(una[campo], campo).toBe(grandes[campo]);
     }
 
     // 2. `/api/sync?pending=true` — el respaldo de la Fase A.
-    const pendientes = await syncGet(request('/api/sync?pending=true&limit=50'));
+    const pendientes = await medir('GET /api/sync?pending=true', () =>
+      syncGet(request('/api/sync?pending=true&limit=50'))
+    );
     expect(pendientes.status).toBe(200);
-    const cuerpoPendientes = (await pendientes.json()) as { reservations: Reserva[] };
+    const cuerpoPendientes = pendientes.cuerpo as { reservations: Reserva[] };
     const grande = cuerpoPendientes.reservations.find((r) => r.code === 'DIN-2026-GRANDE');
     expect(grande).toBeDefined();
     for (const campo of ['docPhotoUrl', 'licensePhotoUrl', 'signatureDataUrl'] as const) {
@@ -362,9 +381,11 @@ describePg('fotos del expediente — Postgres real', () => {
     }
 
     // 3. `/api/sync/events` — el feed incremental.
-    const eventos = await eventsGet(request('/api/sync/events?since=0&limit=100'));
+    const eventos = await medir('GET /api/sync/events', () =>
+      eventsGet(request('/api/sync/events?since=0&limit=100'))
+    );
     expect(eventos.status).toBe(200);
-    const cuerpoEventos = (await eventos.json()) as { reservations: Reserva[] };
+    const cuerpoEventos = eventos.cuerpo as { reservations: Reserva[] };
     const enEventos = cuerpoEventos.reservations.find((r) => r.code === 'DIN-2026-GRANDE');
     expect(enEventos).toBeDefined();
     for (const campo of ['docPhotoUrl', 'licensePhotoUrl', 'signatureDataUrl'] as const) {
@@ -374,5 +395,29 @@ describePg('fotos del expediente — Postgres real', () => {
     // La reserva pequeña también vuelve intacta por el feed.
     const pequena = cuerpoEventos.reservations.find((r) => r.code === 'DIN-2026-FOT01');
     expect(pequena!.docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+
+    // Tamaño real en la base (cifrado) frente al data URL en claro: el sobre
+    // añade un 33 % al base64, que es la razón de medir el coste.
+    const { rows: tamanos } = await crudo!.query<{
+      doc: number;
+      lic: number;
+      sig: number;
+    }>(
+      `SELECT length("docPhotoUrl") AS doc, length("licensePhotoUrl") AS lic,
+              length("signatureDataUrl") AS sig
+         FROM reservations WHERE code = 'DIN-2026-GRANDE'`
+    );
+    const claro = {
+      doc: grandes.docPhotoUrl.length,
+      lic: grandes.licensePhotoUrl.length,
+      sig: grandes.signatureDataUrl.length
+    };
+    console.log(
+      `[medición] en claro: ${claro.doc}, ${claro.lic}, ${claro.sig} caracteres`
+    );
+    console.log(
+      `[medición] cifrado en base: ${tamanos[0].doc}, ${tamanos[0].lic}, ${tamanos[0].sig} caracteres ` +
+        `(x${(tamanos[0].doc / claro.doc).toFixed(3)} / x${(tamanos[0].lic / claro.lic).toFixed(3)} / x${(tamanos[0].sig / claro.sig).toFixed(3)})`
+    );
   });
 });

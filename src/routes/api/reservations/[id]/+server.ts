@@ -49,6 +49,9 @@ export const GET: RequestHandler = async ({ params, cookies, getClientAddress })
       ? await db.reservation.findFirst({
           where,
           include: { vehicle: true, payment: true, insuranceBlock: true },
+          // La ficha del panel no muestra el expediente; cargarlo serían
+          // megabytes de ciphertext por reserva sin usarlos.
+          omit: { docPhotoUrl: true, licensePhotoUrl: true, signatureDataUrl: true },
         })
       : await db.reservation.findFirst({
           where,

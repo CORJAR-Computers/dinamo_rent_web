@@ -45,6 +45,11 @@ export const GET: RequestHandler = async ({ url, cookies, getClientAddress }) =>
       const reservations = await db.reservation.findMany({
         where,
         include: { vehicle: true, payment: true, customer: true },
+        // Las fotos del expediente se guardan cifradas y son hasta 2 MB por
+        // columna: el panel no las muestra, así que el listado no las carga ni
+        // las envía. Solo las rutas del ERP las sirven y las descifran:
+        // `/api/sync` (por código y por pendientes) y `/api/sync/events`.
+        omit: { docPhotoUrl: true, licensePhotoUrl: true, signatureDataUrl: true },
         orderBy: { createdAt: 'desc' },
         take: 100,
       });

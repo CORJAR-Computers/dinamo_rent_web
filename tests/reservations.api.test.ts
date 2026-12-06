@@ -49,7 +49,14 @@ vi.mock('#lib/server/db.js', () => {
 
 	const query = (args: Obj) => {
 		state.queries.push(args);
-		return state.rows.map((row) => project(row, args.select as Obj | undefined) as Obj);
+		return state.rows.map((row) => {
+			const fila = project(row, args.select as Obj | undefined) as Obj;
+			// `omit` se aplica como en Prisma: la columna no se carga ni se envía.
+			if (fila && args.omit) {
+				for (const clave of Object.keys(args.omit as Obj)) delete fila[clave];
+			}
+			return fila;
+		});
 	};
 
 	return {
@@ -273,6 +280,17 @@ describe('GET /api/reservations — vista pública', () => {
 		// El token solo está disponible aquí; el cobro de garantía lo necesita.
 		const body = (await res.json()) as { reservations: Array<{ payment: { token: string } }> };
 		expect(body.reservations[0].payment.token).toBe('tok_real_9f8e7d6c');
+
+		// El panel no muestra el expediente: el listado ni siquiera carga las
+		// columnas de fotos (hasta 2 MB de ciphertext cada una).
+		expect(lastQuery().omit).toEqual({
+			docPhotoUrl: true,
+			licensePhotoUrl: true,
+			signatureDataUrl: true
+		});
+		for (const campo of ['docPhotoUrl', 'licensePhotoUrl', 'signatureDataUrl']) {
+			expect(JSON.stringify(body), campo).not.toContain(`${campo}`);
+		}
 	});
 });
 
@@ -293,13 +311,21 @@ describe('GET /api/reservations/[id] — vista pública', () => {
 		expect(raw).not.toContain('ana.perez@correo.com');
 	});
 
-	it('con sesión de administrador devuelve la fila completa', async () => {
+	it('con sesión de administrador devuelve la fila completa salvo las fotos', async () => {
 		state.isAdmin = true;
 		const res = await getReservation(byId('res_1'));
 
 		expect(res.status).toBe(200);
 		expect(lastQuery().include).toBeDefined();
+		expect(lastQuery().omit).toEqual({
+			docPhotoUrl: true,
+			licensePhotoUrl: true,
+			signatureDataUrl: true
+		});
 		const body = (await res.json()) as { reservation: { payment: { token: string } } };
 		expect(body.reservation.payment.token).toBe('tok_real_9f8e7d6c');
+		for (const campo of ['docPhotoUrl', 'licensePhotoUrl', 'signatureDataUrl']) {
+			expect(JSON.stringify(body), campo).not.toContain(`${campo}`);
+		}
 	});
 });
