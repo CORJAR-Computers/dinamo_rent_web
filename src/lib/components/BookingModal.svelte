@@ -257,7 +257,9 @@
                         <span
                             class="text-[10px] font-bold uppercase tracking-wider text-orange-400"
                         >
-                            Solicitud de Reserva #{booking.reservationId}
+                            {booking.reservationId
+                                ? `Solicitud de Reserva #${booking.reservationId}`
+                                : 'Solicitud de Reserva'}
                         </span>
                         <h3
                             class="font-heading font-black text-lg text-white leading-tight"
@@ -1148,16 +1150,18 @@
                                     >Lo que pagas hoy</span
                                 >
                             </div>
-                            <div class="flex items-center justify-between">
-                                <span
-                                    class="text-xs text-slate-400 uppercase tracking-wider"
-                                    >Código de Reserva</span
-                                >
-                                <span
-                                    class="font-mono font-bold text-white text-sm"
-                                    >{booking.reservationId}</span
-                                >
-                            </div>
+                            {#if booking.reservationId}
+                                <div class="flex items-center justify-between">
+                                    <span
+                                        class="text-xs text-slate-400 uppercase tracking-wider"
+                                        >Código de Reserva</span
+                                    >
+                                    <span
+                                        class="font-mono font-bold text-white text-sm"
+                                        >{booking.reservationId}</span
+                                    >
+                                </div>
+                            {/if}
                             <div class="flex items-center justify-between text-xs text-slate-400">
                                 <span>Subtotal (sin IVA)</span>
                                 <span class="font-semibold text-slate-200">

@@ -69,7 +69,7 @@ class BookingStore {
     isModalOpen = $state<boolean>(false);
     modalStep = $state<number>(1); // 1: Seguros, 2: Conductor, 3: Firma, 4: Pago (redirect)
 
-    // Reservation persisted
+    // Reservation persisted — el código lo asigna el servidor (createReservation)
     reservationId = $state<string>('');
     persistedReservation = $state<ReservationResult | null>(null);
     /** Huella de lo cotizado al crear la reserva: evita duplicarla al volver atrás. */
@@ -177,9 +177,6 @@ class BookingStore {
         this.pendingTransaction = null;
         this.isAvailableForSelectedDates = true;
         this.availabilityMessage = '';
-        if (!this.reservationId) {
-            this.generateReservationId();
-        }
         // Consulta preventiva de disponibilidad
         this.checkAvailability();
     }
@@ -206,12 +203,6 @@ class BookingStore {
         } finally {
             this.checkingAvailability = false;
         }
-    }
-
-    generateReservationId() {
-        const random = Math.floor(1000 + Math.random() * 9000);
-        const year = new Date().getFullYear();
-        this.reservationId = `DIN-${year}-${random}`;
     }
 
     closeModal() {
