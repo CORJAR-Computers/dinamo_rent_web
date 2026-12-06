@@ -16,9 +16,17 @@ import {
  *  - No protege contra una aplicación comprometida: la clave vive en el mismo
  *    proceso que descifra. Para eso haría falta un KMS y cifrado por campo con
  *    permisos separados.
- *  - Las imágenes del documento y la licencia (`docPhotoUrl`, `licensePhotoUrl`,
- *    firma) NO se cifran aquí: son data URLs de hasta 2 MB y su sitio correcto
- *    es un almacén de objetos con cifrado en reposo propio.
+ *  - Las imágenes del documento, la licencia y la firma (`docPhotoUrl`,
+ *    `licensePhotoUrl`, `signatureDataUrl`) SÍ se cifran al escribir, con la
+ *    misma clave: son data URLs de hasta 2 MB y un `pg_dump` o un backup
+ *    filtrado las dejaba en claro, que es justo lo que la ley de datos
+ *    personales no perdona.
+ *  - Pero no se descifran en cada lectura. La extensión descifra los campos de
+ *    texto y deja las imágenes como ciphertext; solo las rutas que las sirven
+ *    (`/api/sync` y `/api/sync/events`) llaman a `descifrarImagenesReserva`. Un
+ *    listado con `include` no paga 6 MB de descifrado por fila.
+ *  - Su sitio definitivo sigue siendo un almacén de objetos con cifrado en
+ *    reposo propio: ahí no habría que descifrar nada para servirlas.
  *
  * Búsquedas: el cifrado es aleatorio (IV por valor), así que el mismo documento
  * produce ciphertexts distintos y no se puede consultar por igualdad. Para eso
@@ -59,6 +67,20 @@ export const CAMPOS_PII_RESERVA = [
   "customerLicense",
   "customerLicenseExp",
   "customerHotel",
+] as const;
+
+/**
+ * Imágenes del expediente del conductor.
+ *
+ * Se cifran al escribir, pero **no** se meten en `CAMPOS_PII_RESERVA` para no
+ * descifrarlas en cualquier lectura: son hasta 2 MB cada una y un `include` de
+ * reservas arrastraría ~6 MB por fila. Las descifra `descifrarImagenesReserva`,
+ * y solo donde se sirven de verdad.
+ */
+export const CAMPOS_IMAGENES_RESERVA = [
+  "docPhotoUrl",
+  "licensePhotoUrl",
+  "signatureDataUrl",
 ] as const;
 
 type Claves = { cifrado: Buffer; indice: Buffer };
@@ -247,7 +269,8 @@ export function datosClienteCifrados<T extends Fila>(
 }
 
 /**
- * Datos de escritura de `Reservation`: cifra el snapshot del conductor.
+ * Datos de escritura de `Reservation`: cifra el snapshot del conductor y las
+ * fotos del expediente (`CAMPOS_IMAGENES_RESERVA`).
  *
  * Igual que en el cliente, los índices ciegos solo se recalculan sobre texto en
  * claro: un documento ya cifrado no se rehashea y conserva su hash.
@@ -255,7 +278,10 @@ export function datosClienteCifrados<T extends Fila>(
 export function datosReservaCifrados<T extends Fila>(
   data: T
 ): T & { customerEmailHash?: string; customerIdNumberHash?: string } {
-  const salida = cifrarCampos(data, CAMPOS_PII_RESERVA) as Fila;
+  const salida = cifrarCampos(data, [
+    ...CAMPOS_PII_RESERVA,
+    ...CAMPOS_IMAGENES_RESERVA,
+  ]) as Fila;
   if (
     typeof data.customerEmail === "string" &&
     data.customerEmail !== "" &&
@@ -288,7 +314,13 @@ export function reservaDescifrada<T extends Fila>(fila: T): T {
   if (cliente && typeof cliente === "object" && !Array.isArray(cliente)) {
     (salida as Fila).customer = clienteDescifrado(cliente as Fila);
   }
+  // Las imágenes quedan cifradas a propósito; véase `descifrarImagenesReserva`.
   return salida;
+}
+
+/** Descifra las fotos del expediente. Solo para las rutas que las sirven al ERP. */
+export function descifrarImagenesReserva<T extends Fila>(fila: T): T {
+  return descifrarCampos(fila, CAMPOS_IMAGENES_RESERVA);
 }
 
 type Where = Record<string, unknown>;

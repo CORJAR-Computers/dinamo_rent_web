@@ -89,6 +89,13 @@ type Respuesta = {
     pendientesAntes: number;
     restantes: number;
   };
+  imagenes: {
+    procesadas: number;
+    escritas: number;
+    conflictos: number;
+    pendientesAntes: number;
+    restantes: number;
+  };
 };
 
 async function correr(params = ""): Promise<{
@@ -189,6 +196,26 @@ describe("POST /api/admin/pii/cifrar — dryRun", () => {
     const real = await correr();
     expect(real.body.clientes.restantes).toBe(0);
     expect(cifrado(store.customers[1].docNumber)).toBe(true);
+  });
+});
+
+describe("POST /api/admin/pii/cifrar — fotos del expediente", () => {
+  it("cifra las fotos en su propio lote y deja de contarlas", async () => {
+    const foto = `data:image/webp;base64,${'A'.repeat(64)}`;
+    store.reservations.push(
+      reserva({ docPhotoUrl: foto, licensePhotoUrl: foto }, 1),
+    );
+
+    const { body } = await correr();
+
+    expect(body.imagenes.escritas).toBe(1);
+    expect(body.imagenes.restantes).toBe(0);
+    expect(cifrado(store.reservations[0].docPhotoUrl)).toBe(true);
+
+    // Segunda pasada: ya no queda nada pendiente y no se reescribe.
+    const segunda = await correr();
+    expect(segunda.body.imagenes.pendientesAntes).toBe(0);
+    expect(segunda.body.imagenes.escritas).toBe(0);
   });
 });
 

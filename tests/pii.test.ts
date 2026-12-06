@@ -6,6 +6,7 @@ import {
   datosClienteCifrados,
   datosReservaCifrados,
   descifrar,
+  descifrarImagenesReserva,
   esCifrado,
   extensionPii,
   hashDocumento,
@@ -130,6 +131,39 @@ describe("pii — datos de escritura y lectura", () => {
   afterEach(() => {
     delete process.env[CLAVE];
     olvidarClaves();
+  });
+
+  it("cifra las fotos del expediente al escribir", () => {
+    const datos = datosReservaCifrados({
+      customerName: "Ana",
+      docPhotoUrl: "data:image/webp;base64,AAAA",
+      licensePhotoUrl: "data:image/png;base64,BBBB",
+      signatureDataUrl: "data:image/png;base64,CCCC",
+    });
+
+    expect(cifrado(datos.docPhotoUrl)).toBe(true);
+    expect(cifrado(datos.licensePhotoUrl)).toBe(true);
+    expect(cifrado(datos.signatureDataUrl)).toBe(true);
+    // El data URL completo no queda reconocible dentro del ciphertext.
+    expect(String(datos.docPhotoUrl)).not.toContain("data:image");
+  });
+
+  it("no descifra las fotos en las lecturas normales", () => {
+    const fila = reservaDescifrada({
+      customerName: cifrar("Ana"),
+      docPhotoUrl: cifrar("data:image/webp;base64,AAAA"),
+      licensePhotoUrl: null,
+    });
+
+    // El texto vuelve en claro; las fotos siguen cifradas porque son megabytes
+    // y solo las descifra la ruta que las sirve al ERP.
+    expect(fila.customerName).toBe("Ana");
+    expect(esCifrado(fila.docPhotoUrl)).toBe(true);
+    expect(descifrarImagenesReserva(fila).docPhotoUrl).toBe(
+      "data:image/webp;base64,AAAA",
+    );
+    // Un `null` no se toca: no hay nada que descifrar.
+    expect(descifrarImagenesReserva(fila).licensePhotoUrl).toBeNull();
   });
 
   it("cifra el cliente y rellena sus índices ciegos", () => {
