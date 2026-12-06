@@ -228,8 +228,11 @@ se entere cuando el token muere (`tokenStatus = EXPIRADO` o `CANCELADO`) sin gas
 cobro. `tokenValidUntil` se entrega tal cual lo informa la pasarela (el ERP lo guarda como texto
 ISO-8601).
 
-Los documentos (`docPhotoUrl`, `licensePhotoUrl`, `signatureDataUrl`) son rutas/URL del
-almacenamiento de la web; el ERP los descarga por demanda o los cachea al importar.
+Los documentos (`docPhotoUrl`, `licensePhotoUrl`, `signatureDataUrl`) son data URLs
+(`data:image/...;base64,...`) embebidos en la propia reserva, no rutas: el ERP no
+descarga nada aparte. En la base viajan **cifrados**; las tres rutas del feed
+(`?code=`, `?pending=true` y `/api/sync/events`) los descifran al servirlos, y el resto de
+lecturas de la web no los descifra para no arrastrar megabytes por fila.
 
 ### 2.6 Códigos de respuesta
 
