@@ -24,8 +24,6 @@
         pickupDate: string;
         returnDate: string;
         pickupLocation: string;
-        customerName: string;
-        customerLastname: string;
         pickupTime?: string;
         returnTime?: string;
         synced: boolean;
@@ -186,7 +184,6 @@
             `🗓 *Entrega:* ${formatDatePretty(reservation.pickupDate)}%0A` +
             `🗓 *Devolución:* ${formatDatePretty(reservation.returnDate)}%0A` +
             `⏱ *Duración:* ${reservation.days} día(s)%0A` +
-            `👤 *Conductor:* ${reservation.customerName} ${reservation.customerLastname}%0A` +
             `💰 *Total Pagado:* ${formatCurrency(reservation.totalAmount, "COP")}%0A` +
             `✅ *Estado:* PAGADA (confirmado online)%0A%0A` +
             `_He completado el check-in digital, firmado y pagado. Deseo recoger el vehículo en mostrador._`;
@@ -742,11 +739,11 @@
             <h3
                 class="font-heading font-bold uppercase border-b border-slate-300 pb-1 mb-2"
             >
-                Conductor
+                Reserva
             </h3>
             <p>
-                <span class="text-slate-500">Nombre:</span>
-                {r.customerName} {r.customerLastname}
+                <span class="text-slate-500">Código:</span>
+                <span class="font-mono">{r.code}</span>
             </p>
         </div>
         <div class="space-y-0.5">

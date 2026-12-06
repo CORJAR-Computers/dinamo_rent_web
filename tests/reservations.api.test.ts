@@ -152,6 +152,8 @@ const FORBIDDEN = [
 	'p2pOpType',
 	'gatewayRef',
 	'customer',
+	'customerName',
+	'customerLastname',
 	'customerEmail',
 	'customerPhone',
 	'customerIdType',
@@ -206,7 +208,7 @@ describe('GET /api/reservations — vista pública', () => {
 		}
 		// Lo que el comprobante necesita sí sigue en la allowlist.
 		expect(SELECTED).toEqual(
-			expect.arrayContaining(['code', 'customerName', 'payment.cardLast4', 'payment.tokenStatus'])
+			expect.arrayContaining(['code', 'payment.cardLast4', 'payment.tokenStatus'])
 		);
 	});
 
