@@ -3,6 +3,7 @@ import type { RequestHandler } from "./$types";
 import { dbSinPii } from "#lib/server/db.js";
 import { isUserAdmin } from "#lib/server/adminAuth.js";
 import {
+  CAMPOS_IMAGENES_RESERVA,
   CAMPOS_PII_CLIENTE,
   CAMPOS_PII_RESERVA,
   PREFIJO_CIFRADO,
@@ -31,6 +32,16 @@ import {
  */
 const LOTE_POR_DEFECTO = 100;
 const LOTE_MAXIMO = 500;
+
+/**
+ * Las fotos del expediente van en su propio lote, mucho más pequeño.
+ *
+ * Son data URLs de hasta 2 MB y cada reserva trae tres: un lote de 100 las
+ * cargaría todas en memoria a la vez (~600 MB) y en Vercel eso es un OOM. Con
+ * cinco por llamada el barrido avanza sin riesgo y el bucle del runbook sigue
+ * terminando, porque `restantes` baja con cada pasada.
+ */
+const LOTE_IMAGENES = 5;
 
 function leerLote(raw: string | null): number {
   if (raw === null || raw.trim() === "") return LOTE_POR_DEFECTO;
@@ -90,6 +101,16 @@ const PENDIENTE_CLIENTE: Prisma.CustomerWhereInput = {
 const PENDIENTE_RESERVA: Prisma.ReservationWhereInput = {
   OR: columnasEnClaro<Prisma.ReservationWhereInput>(CAMPOS_PII_RESERVA),
 };
+const PENDIENTE_IMAGENES: Prisma.ReservationWhereInput = {
+  OR: columnasEnClaro<Prisma.ReservationWhereInput>(CAMPOS_IMAGENES_RESERVA),
+};
+
+const CAMPOS_IMAGENES = {
+  id: true,
+  docPhotoUrl: true,
+  licensePhotoUrl: true,
+  signatureDataUrl: true,
+} as const;
 
 const CAMPOS_RESERVA = {
   id: true,
@@ -137,6 +158,25 @@ async function cifrarFila(
   }
 }
 
+/**
+ * Cifra un lote de reservas. Sirve para las dos pasadas —texto y fotos— porque
+ * `datosReservaCifrados` solo toca las columnas que trae la fila y deja tal cual
+ * lo que ya está cifrado.
+ */
+async function cifrarReservas(
+  filas: readonly { id: string }[],
+  cuenta: CuentaLote,
+): Promise<void> {
+  for (const { id, ...resto } of filas) {
+    await cifrarFila(cuenta, () =>
+      dbSinPii.reservation.update({
+        where: { id },
+        data: datosReservaCifrados({ ...resto }),
+      }),
+    );
+  }
+}
+
 export const POST: RequestHandler = async ({ url, cookies }) => {
   if (!isUserAdmin(cookies)) {
     return Response.json(
@@ -147,30 +187,42 @@ export const POST: RequestHandler = async ({ url, cookies }) => {
 
   const dryRun = url.searchParams.get("dryRun") === "true";
   const lote = leerLote(url.searchParams.get("lote"));
-  const pendiente = PENDIENTE_CLIENTE;
-  const pendienteReserva = PENDIENTE_RESERVA;
 
   try {
-    const [clientes, clientesPendientes, reservas, reservasPendientes] =
-      await Promise.all([
+    const [
+      clientes,
+      clientesPendientes,
+      reservas,
+      reservasPendientes,
+      imagenes,
+      imagenesPendientes,
+    ] = await Promise.all([
         dbSinPii.customer.findMany({
-          where: pendiente,
+          where: PENDIENTE_CLIENTE,
           select: CAMPOS_CLIENTE,
           orderBy: { createdAt: "asc" },
           take: lote,
         }),
-        dbSinPii.customer.count({ where: pendiente }),
+        dbSinPii.customer.count({ where: PENDIENTE_CLIENTE }),
         dbSinPii.reservation.findMany({
-          where: pendienteReserva,
+          where: PENDIENTE_RESERVA,
           select: CAMPOS_RESERVA,
           orderBy: { createdAt: "asc" },
           take: lote,
         }),
-        dbSinPii.reservation.count({ where: pendienteReserva }),
+        dbSinPii.reservation.count({ where: PENDIENTE_RESERVA }),
+        dbSinPii.reservation.findMany({
+          where: PENDIENTE_IMAGENES,
+          select: CAMPOS_IMAGENES,
+          orderBy: { createdAt: "asc" },
+          take: Math.min(lote, LOTE_IMAGENES),
+        }),
+        dbSinPii.reservation.count({ where: PENDIENTE_IMAGENES }),
       ]);
 
     const cuentaClientes: CuentaLote = { escritos: 0, conflictos: 0 };
     const cuentaReservas: CuentaLote = { escritos: 0, conflictos: 0 };
+    const cuentaImagenes: CuentaLote = { escritos: 0, conflictos: 0 };
 
     if (!dryRun) {
       for (const { id, ...resto } of clientes) {
@@ -181,14 +233,8 @@ export const POST: RequestHandler = async ({ url, cookies }) => {
           }),
         );
       }
-      for (const { id, ...resto } of reservas) {
-        await cifrarFila(cuentaReservas, () =>
-          dbSinPii.reservation.update({
-            where: { id },
-            data: datosReservaCifrados({ ...resto }),
-          }),
-        );
-      }
+      await cifrarReservas(reservas, cuentaReservas);
+      await cifrarReservas(imagenes, cuentaImagenes);
     }
 
     // `restantes` son las filas que una llamada posterior todavía puede migrar:
@@ -196,33 +242,33 @@ export const POST: RequestHandler = async ({ url, cookies }) => {
     // escrituras reales (no sobre el tamaño del lote) y los conflictos quedan
     // fuera a propósito: no se resuelven solos y, si contaran, el bucle del
     // runbook no terminaría nunca. La respuesta los publica en `conflictos`.
-    const escritosClientes = dryRun ? 0 : cuentaClientes.escritos;
-    const conflictosClientes = dryRun ? 0 : cuentaClientes.conflictos;
-    const escritasReservas = dryRun ? 0 : cuentaReservas.escritos;
-    const conflictosReservas = dryRun ? 0 : cuentaReservas.conflictos;
+    // En `dryRun` no se escribió nada, así que los contadores ya valen 0.
+    const pendientesRestantes = (pendientes: number, cuenta: CuentaLote) =>
+      Math.max(0, pendientes - cuenta.escritos - cuenta.conflictos);
 
     return Response.json({
       ok: true,
       dryRun,
       clientes: {
         procesados: clientes.length,
-        escritos: escritosClientes,
-        conflictos: conflictosClientes,
+        escritos: cuentaClientes.escritos,
+        conflictos: cuentaClientes.conflictos,
         pendientesAntes: clientesPendientes,
-        restantes: Math.max(
-          0,
-          clientesPendientes - escritosClientes - conflictosClientes,
-        ),
+        restantes: pendientesRestantes(clientesPendientes, cuentaClientes),
       },
       reservas: {
         procesadas: reservas.length,
-        escritas: escritasReservas,
-        conflictos: conflictosReservas,
+        escritas: cuentaReservas.escritos,
+        conflictos: cuentaReservas.conflictos,
         pendientesAntes: reservasPendientes,
-        restantes: Math.max(
-          0,
-          reservasPendientes - escritasReservas - conflictosReservas,
-        ),
+        restantes: pendientesRestantes(reservasPendientes, cuentaReservas),
+      },
+      imagenes: {
+        procesadas: imagenes.length,
+        escritas: cuentaImagenes.escritos,
+        conflictos: cuentaImagenes.conflictos,
+        pendientesAntes: imagenesPendientes,
+        restantes: pendientesRestantes(imagenesPendientes, cuentaImagenes),
       },
     });
   } catch (e) {
