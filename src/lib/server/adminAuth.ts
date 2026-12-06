@@ -169,7 +169,16 @@ export function verifySyncToken(request: Request): boolean {
 		return false;
 	}
 
-	return crypto.timingSafeEqual(provBuf, expBuf);
+	const coincide = crypto.timingSafeEqual(provBuf, expBuf);
+	if (coincide) {
+		// Uso del token del mostrador: queda una huella en los logs de Vercel sin
+		// escribir una fila en `SyncLog` por petición (el poller llama cada 30 s y
+		// ensuciaría el feed que lee el ERP). La ruta dice qué se estaba haciendo.
+		console.info(
+			`[Auth] DESKTOP_SYNC_TOKEN usado en ${new URL(request.url).pathname}`
+		);
+	}
+	return coincide;
 }
 
 /**

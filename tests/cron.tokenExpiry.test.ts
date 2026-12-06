@@ -464,6 +464,17 @@ describe('cron diario — autorización de la sonda', () => {
 		expect(porHeader.status).toBe(401);
 	});
 
+	it('no acepta el token del mostrador: el alcance está separado', async () => {
+		vi.stubEnv('NODE_ENV', 'production');
+		vi.stubEnv('CRON_SECRET', 'secreto-real');
+
+		// Un token que lee reservas con datos de tarjeta no debe además disparar
+		// tareas que mueven pagos.
+		const res = await run('', { headers: { 'x-sync-token': 'dinamo-cert-2026' } });
+
+		expect(res.status).toBe(401);
+	});
+
 	it('no autoriza por el User-Agent de Vercel Cron', async () => {
 		vi.stubEnv('NODE_ENV', 'production');
 		vi.stubEnv('CRON_SECRET', 'secreto-real');
