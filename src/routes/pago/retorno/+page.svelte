@@ -189,7 +189,7 @@
             `👤 *Conductor:* ${reservation.customerName} ${reservation.customerLastname}%0A` +
             `💰 *Total Pagado:* ${formatCurrency(reservation.totalAmount, "COP")}%0A` +
             `✅ *Estado:* PAGADA (confirmado online)%0A%0A` +
-            `_He completado el check-in digital, firmado y pagado. Deseo recoger el vehículo en mostrador._`;
+            `_He completado el check-in de la reserva ${reservation.code}: firmado y pagado. Deseo recoger el vehículo en mostrador._`;
         return whatsappLink(text);
     }
 
