@@ -145,11 +145,11 @@ describe("POST /api/reservations — SyncLog sin datos personales", () => {
     expect(texto).not.toContain("1020304050");
     expect(texto).not.toContain("Ana Pérez");
     expect(String(log.message)).toContain("cli_1");
-    expect(String(log.message)).toMatch(/DIN-\d{4}-\d{4}/);
+    expect(String(log.message)).toMatch(/DIN-\d{4}-[0-9A-Z]{8}/);
 
     const payload = log.payload as Obj;
     expect(payload).toMatchObject({ customerId: "cli_1" });
-    expect(payload.code).toBe(String(log.message).match(/DIN-\d{4}-\d{4}/)?.[0]);
+    expect(payload.code).toBe(String(log.message).match(/DIN-\d{4}-[0-9A-Z]{8}/)?.[0]);
     expect(payload.customerDoc).toBeUndefined();
     expect(payload.customerName).toBeUndefined();
   });

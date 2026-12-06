@@ -70,8 +70,9 @@ export const GET: RequestHandler = async ({ url, cookies, getClientAddress }) =>
       );
     }
 
-    // El código DIN-AAAA-NNNN tiene pocas combinaciones: se limita el intento
-    // por IP para que no se pueda enumerar.
+    // El código `DIN-AAAA-XXXXXXXX` es la credencial del comprobante: aunque el
+    // azar nuevo ofrece ~1,1·10¹² combinaciones al año, se limita el intento por
+    // IP para que no se pueda enumerar.
     let clientIp = '127.0.0.1';
     try {
       clientIp = getClientAddress();

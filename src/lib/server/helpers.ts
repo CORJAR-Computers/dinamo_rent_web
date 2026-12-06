@@ -1,6 +1,7 @@
 // Helpers compartidos del backend: formato COP, fechas, códigos, tarjetas,
 // planes de seguro y extras. Sincronizados con el bookingStore del frontend.
 
+import { randomInt } from 'node:crypto';
 import type { InsurancePlan } from '#generated/client.js';
 import { calcRentalDays, rentalWindow } from '#lib/utils/rentalDays.js';
 
@@ -50,11 +51,38 @@ export function daysBetween(
   return calcRentalDays(toDate(s), pickupTime, toDate(e), returnTime);
 }
 
-// Genera código DIN-2026-XXXX
+/**
+ * Alfabeto de los códigos: base32 de Crockford sin `I`, `L`, `O` ni `U`, que son
+ * los que se confunden al dictar por teléfono o al copiar a mano.
+ */
+const ALFABETO_CODIGO = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/**
+ * Longitud de la parte aleatoria del código. Ocho caracteres dan 32^8 ≈ 1,1·10¹²
+ * combinaciones por año (frente a las 9.000 del formato antiguo) y el código
+ * completo mide 17. El ancho está confirmado en el ERP: el código se guarda en
+ * `VARCHAR(32)` en caracteres (`WEB_RESERVA_PAGO.CODIGO` y
+ * `WEB_SYNC_ACK_PENDIENTE.CODIGO`, Firebird UTF8) y el import lo recorta a 32,
+ * así que 17 entran con margen. Si esa columna cambiara, este es el único número
+ * que hay que tocar.
+ */
+const LARGO_CODIGO = 8;
+
+/**
+ * Genera un código `DIN-2026-7Q4M2XR8`.
+ *
+ * El código es la credencial de la vista pública del comprobante, así que el
+ * azar tiene que ser criptográfico: `Math.random()` es predecible y el formato
+ * anterior solo ofrecía 9.000 combinaciones al año, lo que permitía enumerar
+ * reservas ajenas. `randomInt` es uniforme y no depende de la semilla del motor.
+ */
 export function genReservationCode(): string {
   const year = new Date().getFullYear();
-  const n = Math.floor(1000 + Math.random() * 9000);
-  return `DIN-${year}-${n}`;
+  let azar = '';
+  for (let i = 0; i < LARGO_CODIGO; i++) {
+    azar += ALFABETO_CODIGO[randomInt(ALFABETO_CODIGO.length)];
+  }
+  return `DIN-${year}-${azar}`;
 }
 
 export function genBlockCode(): string {
