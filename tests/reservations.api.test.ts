@@ -139,8 +139,9 @@ function fullReservation(): Obj {
 const SELECTED = flatten(PUBLIC_RESERVATION_SELECT as unknown as Obj);
 
 /**
- * Nombres de campo prohibidos, a cualquier profundidad: la comprobación es por
- * `endsWith('.nombre')`, así que `token` cubre también `payment.token`.
+ * Nombres de campo prohibidos, a cualquier profundidad: la comprobación mira el
+ * último tramo de la ruta de la allowlist, así que `token` cubre también
+ * `payment.token` y `customerName` cubriría `vehicle.customerName`.
  */
 const FORBIDDEN = [
 	'token',
@@ -152,6 +153,8 @@ const FORBIDDEN = [
 	'p2pOpType',
 	'gatewayRef',
 	'customer',
+	'customerName',
+	'customerLastname',
 	'customerEmail',
 	'customerPhone',
 	'customerIdType',
@@ -201,12 +204,17 @@ beforeEach(() => {
 
 describe('GET /api/reservations — vista pública', () => {
 	it('la allowlist no selecciona token, ids de pasarela ni PII', () => {
+		// El último tramo de la ruta, no la ruta entera: `payment.token` también
+		// cuenta como `token`.
+		const selecciona = (field: string) =>
+			SELECTED.some((path) => path === field || path.endsWith(`.${field}`));
+
 		for (const field of FORBIDDEN) {
-			expect(SELECTED, `la vista pública no debe seleccionar ${field}`).not.toContain(field);
+			expect(selecciona(field), `la vista pública no debe seleccionar ${field}`).toBe(false);
 		}
 		// Lo que el comprobante necesita sí sigue en la allowlist.
 		expect(SELECTED).toEqual(
-			expect.arrayContaining(['code', 'customerName', 'payment.cardLast4', 'payment.tokenStatus'])
+			expect.arrayContaining(['code', 'payment.cardLast4', 'payment.tokenStatus'])
 		);
 	});
 
@@ -233,7 +241,7 @@ describe('GET /api/reservations — vista pública', () => {
 		// El mock habría devuelto el token y la PII si la consulta fuera un include:
 		// comprobarlo en crudo evita que una proyección rota pase desapercibida.
 		const raw = JSON.stringify(body);
-		for (const secreto of ['tok_real_9f8e7d6c', 'ana.perez@correo.com', '3001234567', '987654321']) {
+		for (const secreto of ['tok_real_9f8e7d6c', 'ana.perez@correo.com', '3001234567', '987654321', 'Ana', 'Pérez']) {
 			expect(raw).not.toContain(secreto);
 		}
 		// Y lo permitido no se perdió por el camino.
@@ -291,6 +299,7 @@ describe('GET /api/reservations/[id] — vista pública', () => {
 		const raw = JSON.stringify(await res.json());
 		expect(raw).not.toContain('tok_real_9f8e7d6c');
 		expect(raw).not.toContain('ana.perez@correo.com');
+		expect(raw).not.toContain('Pérez');
 	});
 
 	it('con sesión de administrador devuelve la fila completa', async () => {

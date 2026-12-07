@@ -3,7 +3,6 @@ import { db } from '#lib/server/db.js';
 import { verifySyncToken, isUserAdmin } from '#lib/server/adminAuth.js';
 import { SYNC_EVENT_STATUSES } from '#lib/server/syncEvents.js';
 import { registrarFalloFeed } from '#lib/server/feedHealth.js';
-import { descifrarImagenesReserva } from '#lib/server/pii.js';
 
 /**
  * GET /api/sync/events?since=<revisión>&limit=<n>
@@ -148,9 +147,9 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
 			nextSince,
 			hasMore,
 			count: reservations.length,
-			// Las fotos se guardan cifradas; el ERP las necesita en claro y esta es
-			// la ruta que las sirve. El resto de lecturas no las descifra.
-			reservations: reservations.map(descifrarImagenesReserva),
+			// Las fotos se guardan cifradas; el `select` las pide y la extensión de
+			// Prisma las descifra antes de responder, que es lo que el ERP necesita.
+			reservations,
 		});
 	} catch (e) {
 		console.error('[sync/events error]:', e);

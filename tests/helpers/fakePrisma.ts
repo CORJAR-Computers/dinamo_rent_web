@@ -79,9 +79,18 @@ function comparar(valor: unknown, filtro: unknown): boolean | null {
         valor === null || valor === undefined
           ? null
           : (argumento as unknown[]).includes(valor);
-    } else if (op === "gt") {
+    } else if (op === "gt" || op === "gte" || op === "lt" || op === "lte") {
       const d = distancia(valor, argumento);
-      parte = d === null ? null : d > 0;
+      parte =
+        d === null
+          ? null
+          : op === "gt"
+            ? d > 0
+            : op === "gte"
+              ? d >= 0
+              : op === "lt"
+                ? d < 0
+                : d <= 0;
     } else {
       throw new Error(`[fake prisma] operador no soportado: ${op}`);
     }
@@ -129,19 +138,40 @@ function proyectar(fila: Fila, select: Fila | undefined): Fila {
   return salida;
 }
 
-/** Un solo campo: es lo único que piden el backfill y el feed. */
+/**
+ * Aplica el `omit` de Prisma: quita las columnas que la consulta excluye
+ * (el listado del panel omite las fotos del expediente, de hasta 2 MB cada una).
+ */
+function omitir(fila: Fila, omit: Fila | undefined): Fila {
+  if (!omit) return fila;
+  const salida = { ...fila };
+  for (const [clave, quitar] of Object.entries(omit)) {
+    if (quitar === true) delete salida[clave];
+  }
+  return salida;
+}
+
+/**
+ * Ordena por uno o varios campos, como Prisma (objeto o lista de objetos). El
+ * respaldo `?pending=true` desempata por `id` además de `createdAt`.
+ */
 function ordenar(filas: Fila[], orderBy: unknown): Fila[] {
   if (!orderBy) return filas;
-  const criterio = orderBy as Fila;
-  const entradas = Object.entries(criterio);
-  if (entradas.length !== 1) {
-    throw new Error("[fake prisma] orderBy de un único campo");
+  const criterios = Array.isArray(orderBy) ? orderBy : [orderBy];
+  const entradas: Array<[string, unknown]> = [];
+  for (const criterio of criterios) {
+    for (const entrada of Object.entries(criterio as Fila)) entradas.push(entrada);
+  }
+  if (entradas.length === 0) {
+    throw new Error("[fake prisma] orderBy vacío");
   }
 
-  const [campo, direccion] = entradas[0];
   return [...filas].sort((a, b) => {
-    const d = distancia(a[campo], b[campo]) ?? 0;
-    return direccion === "desc" ? -d : d;
+    for (const [campo, direccion] of entradas) {
+      const d = distancia(a[campo], b[campo]) ?? 0;
+      if (d !== 0) return direccion === "desc" ? -d : d;
+    }
+    return 0;
   });
 }
 
@@ -161,8 +191,27 @@ export function crearPrismaFalso() {
 
   function listar(filas: Fila[], a: Fila): Fila[] {
     return elegir(filas, a).map((fila) =>
-      proyectar(fila, a.select as Fila | undefined),
+      omitir(proyectar(fila, a.select as Fila | undefined), a.omit as Fila | undefined),
     );
+  }
+
+  /**
+   * Reservas con su relación `customer` resuelta (la piden el feed y la ruta de
+   * documentos), aplicando `select` y `omit` como el motor.
+   */
+  function listarReservas(a: Fila): Fila[] {
+    const select = a.select as Fila | undefined;
+    const rel = select?.customer as { select?: Fila } | undefined;
+    const omit = a.omit as Fila | undefined;
+    return elegir(store.reservations, a).map((fila) => {
+      const proyectada = omitir(proyectar(fila, select), omit);
+      if (!rel) return proyectada;
+      // `select.customer` es una relación: se resuelve contra el almacén.
+      const cliente = store.customers.find((c) => c.id === fila.customerId);
+      return cliente
+        ? { ...proyectada, customer: proyectar(cliente, rel.select) }
+        : proyectada;
+    });
   }
 
   /**
@@ -247,25 +296,26 @@ export function crearPrismaFalso() {
         store.reservations.push(fila);
         return { ...fila };
       },
-      findMany: async (a) => {
-        const select = a.select as Fila | undefined;
-        const rel = select?.customer as { select?: Fila } | undefined;
-        return elegir(store.reservations, a).map((fila) => {
-          const proyectada = proyectar(fila, select);
-          if (!rel) return proyectada;
-          // `select.customer` es una relación: se resuelve contra el almacén.
-          const cliente = store.customers.find((c) => c.id === fila.customerId);
-          return cliente
-            ? { ...proyectada, customer: proyectar(cliente, rel.select) }
-            : proyectada;
-        });
-      },
+      findMany: async (a) => listarReservas(a),
+      // Lo usa `/api/sync?code=` para servir el expediente de una reserva.
+      findFirst: async (a) => listarReservas({ ...a, take: 1 })[0] ?? null,
       count: async (a) =>
         store.reservations.filter((r) => evaluar(r, a.where as Where) === true)
           .length,
       update: async (a) => {
         escrituras.reservation += 1;
         return actualizar(store.reservations, a);
+      },
+      // Lo usa la purga de fotos: una sola escritura por lote. Devuelve el
+      // número de filas que cumplían el `where`, como Prisma.
+      updateMany: async (a) => {
+        escrituras.reservation += 1;
+        const filas = store.reservations.filter(
+          (fila) => evaluar(fila, a.where as Where) === true,
+        );
+        const cambios = a.data as Fila;
+        for (const fila of filas) Object.assign(fila, cambios);
+        return { count: filas.length };
       },
     },
   };

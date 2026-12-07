@@ -1,10 +1,14 @@
 import type { PageServerLoad } from './$types';
 import { prisma } from '#lib/server/db.js';
+import { SIN_FOTOS_EXPEDIENTE } from '#lib/server/pii.js';
 
 export const load: PageServerLoad = async () => {
 	try {
 		const reservations = await prisma.reservation.findMany({
 			orderBy: { createdAt: 'desc' },
+			// La tabla del panel no muestra el expediente: sin esto habría que
+			// descifrar hasta 6 MB por fila y mandarlos al navegador.
+			omit: SIN_FOTOS_EXPEDIENTE,
 			include: {
 				vehicle: {
 					select: {

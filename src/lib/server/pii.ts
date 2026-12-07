@@ -20,11 +20,13 @@ import {
  *    `licensePhotoUrl`, `signatureDataUrl`) SÍ se cifran al escribir, con la
  *    misma clave: son data URLs de hasta 2 MB y un `pg_dump` o un backup
  *    filtrado las dejaba en claro, que es justo lo que la ley de datos
- *    personales no perdona.
- *  - Pero no se descifran en cada lectura. La extensión descifra los campos de
- *    texto y deja las imágenes como ciphertext; solo las rutas que las sirven
- *    (`/api/sync` y `/api/sync/events`) llaman a `descifrarImagenesReserva`. Un
- *    listado con `include` no paga 6 MB de descifrado por fila.
+ *    personales no perdona. Van en `CAMPOS_PII_RESERVA` como el resto del
+ *    snapshot, así que el backfill las cubre por el mismo camino.
+ *  - Se descifran cuando la consulta las trae. La extensión solo toca las claves
+ *    presentes en la fila, de modo que un `select` que no las pida no paga nada;
+ *    los listados que leen la fila entera sin mostrarlas las omiten (`omit`) y
+ *    las rutas que las sirven al ERP (`/api/sync` y `/api/sync/events`) las
+ *    piden a propósito.
  *  - Su sitio definitivo sigue siendo un almacén de objetos con cifrado en
  *    reposo propio: ahí no habría que descifrar nada para servirlas.
  *
@@ -57,7 +59,38 @@ export const CAMPOS_PII_CLIENTE = [
   "licenseExp",
 ] as const;
 
-/** Snapshot del conductor guardado en cada reserva. */
+/**
+ * Imágenes del expediente del conductor.
+ *
+ * Es un subconjunto de `CAMPOS_PII_RESERVA`: se cifran y descifran igual que el
+ * resto del snapshot, y se nombran aparte porque el barrido de datos las mueve
+ * en lotes más pequeños (son hasta 2 MB cada una).
+ */
+export const CAMPOS_IMAGENES_RESERVA = [
+  "docPhotoUrl",
+  "licensePhotoUrl",
+  "signatureDataUrl",
+] as const;
+
+/**
+ * `omit` de Prisma para las consultas que traen la fila entera pero no sirven el
+ * expediente (listados del panel y operaciones de pago). Sin él la extensión
+ * descifraría hasta 6 MB por reserva para nada: son tres data URLs de 2 MB.
+ */
+export const SIN_FOTOS_EXPEDIENTE = {
+  docPhotoUrl: true,
+  licensePhotoUrl: true,
+  signatureDataUrl: true,
+} as const;
+
+/**
+ * Snapshot del conductor guardado en cada reserva, con el expediente completo.
+ *
+ * Todo lo que esté aquí se cifra al escribir y se descifra al leer **si la
+ * consulta trae la columna**: `descifrarCampos` ignora las claves ausentes, así
+ * que un `select` parcial no paga las imágenes. Por eso quien lea la fila entera
+ * sin mostrarlas (el listado del panel) las omite con `omit`.
+ */
 export const CAMPOS_PII_RESERVA = [
   "customerName",
   "customerLastname",
@@ -67,20 +100,7 @@ export const CAMPOS_PII_RESERVA = [
   "customerLicense",
   "customerLicenseExp",
   "customerHotel",
-] as const;
-
-/**
- * Imágenes del expediente del conductor.
- *
- * Se cifran al escribir, pero **no** se meten en `CAMPOS_PII_RESERVA` para no
- * descifrarlas en cualquier lectura: son hasta 2 MB cada una y un `include` de
- * reservas arrastraría ~6 MB por fila. Las descifra `descifrarImagenesReserva`,
- * y solo donde se sirven de verdad.
- */
-export const CAMPOS_IMAGENES_RESERVA = [
-  "docPhotoUrl",
-  "licensePhotoUrl",
-  "signatureDataUrl",
+  ...CAMPOS_IMAGENES_RESERVA,
 ] as const;
 
 type Claves = { cifrado: Buffer; indice: Buffer };
@@ -270,7 +290,7 @@ export function datosClienteCifrados<T extends Fila>(
 
 /**
  * Datos de escritura de `Reservation`: cifra el snapshot del conductor y las
- * fotos del expediente (`CAMPOS_IMAGENES_RESERVA`).
+ * fotos del expediente (`CAMPOS_PII_RESERVA`, que ya las incluye).
  *
  * Igual que en el cliente, los índices ciegos solo se recalculan sobre texto en
  * claro: un documento ya cifrado no se rehashea y conserva su hash.
@@ -278,10 +298,7 @@ export function datosClienteCifrados<T extends Fila>(
 export function datosReservaCifrados<T extends Fila>(
   data: T
 ): T & { customerEmailHash?: string; customerIdNumberHash?: string } {
-  const salida = cifrarCampos(data, [
-    ...CAMPOS_PII_RESERVA,
-    ...CAMPOS_IMAGENES_RESERVA,
-  ]) as Fila;
+  const salida = cifrarCampos(data, CAMPOS_PII_RESERVA) as Fila;
   if (
     typeof data.customerEmail === "string" &&
     data.customerEmail !== "" &&
@@ -314,13 +331,7 @@ export function reservaDescifrada<T extends Fila>(fila: T): T {
   if (cliente && typeof cliente === "object" && !Array.isArray(cliente)) {
     (salida as Fila).customer = clienteDescifrado(cliente as Fila);
   }
-  // Las imágenes quedan cifradas a propósito; véase `descifrarImagenesReserva`.
   return salida;
-}
-
-/** Descifra las fotos del expediente. Solo para las rutas que las sirven al ERP. */
-export function descifrarImagenesReserva<T extends Fila>(fila: T): T {
-  return descifrarCampos(fila, CAMPOS_IMAGENES_RESERVA);
 }
 
 type Where = Record<string, unknown>;

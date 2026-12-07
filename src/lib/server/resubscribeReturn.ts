@@ -1,5 +1,6 @@
 import type { Prisma } from '#generated/client.js';
 import { db } from '#lib/server/db.js';
+import { SIN_FOTOS_EXPEDIENTE } from '#lib/server/pii.js';
 import { bumpSyncRevision } from '#lib/server/syncEvents.js';
 import { queryPaymentSession } from '#lib/server/placetopay.js';
 import { revokeReplacedToken } from '#lib/server/tokenReplacement.js';
@@ -38,6 +39,8 @@ export async function completeResubscribeReturn(input: {
 
   const reservation = await db.reservation.findUnique({
     where: { id: reservationId },
+    // El retorno de la tokenización no sirve el expediente: se omite.
+    omit: SIN_FOTOS_EXPEDIENTE,
     include: { payment: true },
   });
 

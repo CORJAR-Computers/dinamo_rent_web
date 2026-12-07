@@ -1,6 +1,7 @@
 import { type RequestEvent } from '@sveltejs/kit';
 import { db } from '#lib/server/db.js';
 import { isUserAdmin } from '#lib/server/adminAuth.js';
+import { SIN_FOTOS_EXPEDIENTE } from '#lib/server/pii.js';
 import { COLLECT_CONCEPT_VALUES } from '#lib/data/depositCharges.js';
 import { checkCollectAmount, contractCapCOP } from '#lib/server/collectLimits.js';
 import { requestIp } from '#lib/server/clientIp.js';
@@ -61,6 +62,8 @@ export const POST = async ({ request, cookies, getClientAddress }: RequestEvent)
     // 2. Obtener reserva y verificar disponibilidad del token de garantía
     const reservation = await db.reservation.findUnique({
       where: { id: reservationId },
+      // Cobrar no necesita el expediente: sin esto se descifrarían hasta 6 MB.
+      omit: SIN_FOTOS_EXPEDIENTE,
       include: {
         payment: true,
         vehicle: true,

@@ -11,6 +11,10 @@ import type { Prisma } from '#generated/client.js';
  *  - Datos de contacto o documento del conductor (`customerEmail`,
  *    `customerPhone`, `customerIdType`, `customerIdNumber`): el código de
  *    reserva no es una credencial fuerte y no debe servir para cosechar PII.
+ *  - El nombre y los apellidos del titular (`customerName`, `customerLastname`):
+ *    con el formato antiguo (9.000 códigos al año) enumerar el comprobante
+ *    bastaba para quedarse con el nombre completo de cada arrendatario. El
+ *    mostrador identifica la reserva por el código, que sí viaja.
  *  - Fotos del documento/licencia, firma y notas internas.
  */
 export const PUBLIC_RESERVATION_SELECT = {
@@ -31,8 +35,6 @@ export const PUBLIC_RESERVATION_SELECT = {
   totalAmount: true,
   insurancePlan: true,
   extras: true,
-  customerName: true,
-  customerLastname: true,
   synced: true,
   desktopRef: true,
   createdAt: true,
