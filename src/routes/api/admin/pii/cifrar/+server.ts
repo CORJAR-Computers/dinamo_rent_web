@@ -9,6 +9,7 @@ import {
   PREFIJO_CIFRADO,
   datosClienteCifrados,
   datosReservaCifrados,
+  selectDeCampos,
 } from "#lib/server/pii.js";
 
 /**
@@ -115,24 +116,18 @@ const PENDIENTE_IMAGENES: Prisma.ReservationWhereInput = {
   OR: columnasEnClaro<Prisma.ReservationWhereInput>(CAMPOS_IMAGENES_RESERVA),
 };
 
-const CAMPOS_IMAGENES = {
-  id: true,
-  docPhotoUrl: true,
-  licensePhotoUrl: true,
-  signatureDataUrl: true,
-} as const;
-
-const CAMPOS_RESERVA = {
-  id: true,
-  customerName: true,
-  customerLastname: true,
-  customerEmail: true,
-  customerPhone: true,
-  customerIdNumber: true,
-  customerLicense: true,
-  customerLicenseExp: true,
-  customerHotel: true,
-} as const;
+/**
+ * `select` de cada lote, derivado de la misma lista que su `where`.
+ *
+ * No son listas copiadas a mano: si un campo personal nuevo entra en
+ * `CAMPOS_PII_RESERVA`, el `where` lo marca pendiente y el `select` lo trae, así
+ * que se cifra sin tocar este fichero. Una lista fija que se quedara corta dejaría
+ * la fila pendiente para siempre (`restantes` nunca a 0) porque el `update` no
+ * recibiría esa columna.
+ */
+export const SELECT_RESERVA = selectDeCampos(CAMPOS_RESERVA_TEXTO) as Prisma.ReservationSelect;
+export const SELECT_IMAGENES =
+  selectDeCampos(CAMPOS_IMAGENES_RESERVA) as Prisma.ReservationSelect;
 
 /** Contadores de un lote: lo que se escribió y lo que chocó con el índice. */
 type CuentaLote = { escritos: number; conflictos: number };
@@ -216,14 +211,14 @@ export const POST: RequestHandler = async ({ url, cookies }) => {
         dbSinPii.customer.count({ where: PENDIENTE_CLIENTE }),
         dbSinPii.reservation.findMany({
           where: PENDIENTE_RESERVA,
-          select: CAMPOS_RESERVA,
+          select: SELECT_RESERVA,
           orderBy: { createdAt: "asc" },
           take: lote,
         }),
         dbSinPii.reservation.count({ where: PENDIENTE_RESERVA }),
         dbSinPii.reservation.findMany({
           where: PENDIENTE_IMAGENES,
-          select: CAMPOS_IMAGENES,
+          select: SELECT_IMAGENES,
           orderBy: { createdAt: "asc" },
           take: Math.min(lote, LOTE_IMAGENES),
         }),
