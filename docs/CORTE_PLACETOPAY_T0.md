@@ -464,10 +464,13 @@ de hoy está llena de tokens `CANCELADO` y ahí ese código es el esperado.
 
 **4.6 La sonda sigue autenticada**
 
-La sonda **solo** acepta `CRON_SECRET`: `DESKTOP_SYNC_TOKEN` ya no la dispara. Son dos
-credenciales de alcance distinto y se separaron a propósito —el token del mostrador lee
-reservas con datos de tarjeta y PII, así que no debe además ejecutar tareas que mueven
-pagos—. El `.env` local no tiene `CRON_SECRET` (`ADMIN_PASSWORD`, `ADMIN_SECRET`,
+La sonda **solo** acepta `CRON_SECRET`: `DESKTOP_SYNC_TOKEN` ya no la dispara porque
+`cronAuth.isCronAuthorized` dejó de consultar `verifySyncToken`. Son dos credenciales de
+alcance distinto y se separaron a propósito —el token del mostrador lee reservas con datos
+de tarjeta y PII, así que no debe además ejecutar tareas que mueven pagos—. El rechazo
+del token del mostrador está cubierto por `tests/cron.tokenExpiry.test.ts` («rechaza el
+token del mostrador: los crons solo aceptan CRON_SECRET»), tanto por `x-sync-token` como
+por `Authorization: Bearer`. El `.env` local no tiene `CRON_SECRET` (`ADMIN_PASSWORD`, `ADMIN_SECRET`,
 `DATABASE_URL`, `DESKTOP_SYNC_TOKEN`, `DIRECT_URL`, `NODE_ENV`, más `P2P_ENV`, `P2P_LOGIN`,
 `P2P_TRAN_KEY`, `P2P_RETURN_URL` y `P2P_NOTIFICATION_URL` de sandbox), así que se trae de
 Vercel a un fichero temporal, sin imprimirlo:
