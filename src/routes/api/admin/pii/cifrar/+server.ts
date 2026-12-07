@@ -5,11 +5,12 @@ import { isUserAdmin } from "#lib/server/adminAuth.js";
 import {
   CAMPOS_IMAGENES_RESERVA,
   CAMPOS_PII_CLIENTE,
-  CAMPOS_PII_RESERVA,
+  CAMPOS_PII_RESERVA_TEXTO,
   PREFIJO_CIFRADO,
+  SELECT_PII_IMAGENES,
+  SELECT_PII_RESERVA,
   datosClienteCifrados,
   datosReservaCifrados,
-  selectDeCampos,
 } from "#lib/server/pii.js";
 
 /**
@@ -96,38 +97,20 @@ function columnasEnClaro<T>(campos: readonly string[]): T[] {
  * cédula opcional) también se migran, y las que ya solo tienen columnas vacías
  * o cifradas salen de pendientes y el contador converge.
  *
- * Las fotos se apartan del lote de texto y se cuentan en el suyo: el barrido
- * sale de `CAMPOS_PII_RESERVA` (que las incluye), pero cargarlas junto al resto
- * sería hasta 6 MB por fila en un lote de 100. La partición se deriva de los dos
- * arrays, no de una lista copiada a mano, así que un campo personal nuevo entra
- * solo.
+ * El `where` y el `select` de cada lote salen de la misma lista de `pii.ts`
+ * (`CAMPOS_PII_RESERVA_TEXTO` / `CAMPOS_IMAGENES_RESERVA`): las fotos se apartan
+ * del lote de texto porque cargarlas juntas serían hasta 6 MB por fila en un
+ * lote de 100. Un campo personal nuevo entra solo en los dos, sin tocar esto.
  */
-const CAMPOS_RESERVA_TEXTO = CAMPOS_PII_RESERVA.filter(
-  (campo) => !(CAMPOS_IMAGENES_RESERVA as readonly string[]).includes(campo),
-);
-
 const PENDIENTE_CLIENTE: Prisma.CustomerWhereInput = {
   OR: columnasEnClaro<Prisma.CustomerWhereInput>(CAMPOS_PII_CLIENTE),
 };
 const PENDIENTE_RESERVA: Prisma.ReservationWhereInput = {
-  OR: columnasEnClaro<Prisma.ReservationWhereInput>(CAMPOS_RESERVA_TEXTO),
+  OR: columnasEnClaro<Prisma.ReservationWhereInput>(CAMPOS_PII_RESERVA_TEXTO),
 };
 const PENDIENTE_IMAGENES: Prisma.ReservationWhereInput = {
   OR: columnasEnClaro<Prisma.ReservationWhereInput>(CAMPOS_IMAGENES_RESERVA),
 };
-
-/**
- * `select` de cada lote, derivado de la misma lista que su `where`.
- *
- * No son listas copiadas a mano: si un campo personal nuevo entra en
- * `CAMPOS_PII_RESERVA`, el `where` lo marca pendiente y el `select` lo trae, así
- * que se cifra sin tocar este fichero. Una lista fija que se quedara corta dejaría
- * la fila pendiente para siempre (`restantes` nunca a 0) porque el `update` no
- * recibiría esa columna.
- */
-export const SELECT_RESERVA = selectDeCampos(CAMPOS_RESERVA_TEXTO) as Prisma.ReservationSelect;
-export const SELECT_IMAGENES =
-  selectDeCampos(CAMPOS_IMAGENES_RESERVA) as Prisma.ReservationSelect;
 
 /** Contadores de un lote: lo que se escribió y lo que chocó con el índice. */
 type CuentaLote = { escritos: number; conflictos: number };
@@ -211,14 +194,14 @@ export const POST: RequestHandler = async ({ url, cookies }) => {
         dbSinPii.customer.count({ where: PENDIENTE_CLIENTE }),
         dbSinPii.reservation.findMany({
           where: PENDIENTE_RESERVA,
-          select: SELECT_RESERVA,
+          select: SELECT_PII_RESERVA as Prisma.ReservationSelect,
           orderBy: { createdAt: "asc" },
           take: lote,
         }),
         dbSinPii.reservation.count({ where: PENDIENTE_RESERVA }),
         dbSinPii.reservation.findMany({
           where: PENDIENTE_IMAGENES,
-          select: SELECT_IMAGENES,
+          select: SELECT_PII_IMAGENES as Prisma.ReservationSelect,
           orderBy: { createdAt: "asc" },
           take: Math.min(lote, LOTE_IMAGENES),
         }),

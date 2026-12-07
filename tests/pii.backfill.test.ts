@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CAMPOS_IMAGENES_RESERVA,
   CAMPOS_PII_CLIENTE,
-  CAMPOS_PII_RESERVA,
+  CAMPOS_PII_RESERVA_TEXTO,
   PREFIJO_CIFRADO,
+  SELECT_PII_IMAGENES,
+  SELECT_PII_RESERVA,
   datosClienteCifrados,
   datosReservaCifrados,
   hashDocumento,
@@ -40,11 +42,9 @@ const { crudo, store, escrituras, limpiar } = crearPrismaFalso();
 
 vi.mock("#lib/server/db.js", () => ({ dbSinPii: crudo }));
 
-const { POST, SELECT_RESERVA, SELECT_IMAGENES } =
+const { POST } =
   (await import("../src/routes/api/admin/pii/cifrar/+server.js")) as unknown as {
     POST: (ctx: unknown) => Promise<Response>;
-    SELECT_RESERVA: Record<string, boolean>;
-    SELECT_IMAGENES: Record<string, boolean>;
   };
 
 const SIN_DATOS = Object.fromEntries(
@@ -523,16 +523,12 @@ describe("POST /api/admin/pii/cifrar — filas parcialmente cifradas", () => {
 
 describe("POST /api/admin/pii/cifrar — select derivado de la lista", () => {
   it("pide todos los campos personales, también los que se añadan mañana", () => {
-    const texto = CAMPOS_PII_RESERVA.filter(
-      (campo) => !(CAMPOS_IMAGENES_RESERVA as readonly string[]).includes(campo),
-    );
-
     // El `where` ya salía de la lista, pero el `select` era una copia a mano: un
     // campo nuevo quedaba marcado como pendiente y nunca se cifraba, así que
     // `restantes` no bajaba de 0 y el bucle del runbook no terminaba. Comparar
     // con la derivación caza esa copia antes de que llegue al runbook.
-    expect(SELECT_RESERVA).toEqual(selectDeCampos(texto));
-    expect(SELECT_IMAGENES).toEqual(selectDeCampos(CAMPOS_IMAGENES_RESERVA));
+    expect(SELECT_PII_RESERVA).toEqual(selectDeCampos(CAMPOS_PII_RESERVA_TEXTO));
+    expect(SELECT_PII_IMAGENES).toEqual(selectDeCampos(CAMPOS_IMAGENES_RESERVA));
 
     // La derivación no tiene lista blanca: un campo que todavía no existe entra
     // solo, que es lo que hacía falta.
