@@ -116,6 +116,24 @@ export function selectDeCampos(campos: readonly string[]) {
   return { id: true, ...Object.fromEntries(campos.map((campo) => [campo, true])) };
 }
 
+/**
+ * Campos del snapshot que no son imágenes: `CAMPOS_PII_RESERVA` sin el
+ * expediente, que se mueve en lotes más pequeños por su tamaño.
+ */
+export const CAMPOS_PII_RESERVA_TEXTO = CAMPOS_PII_RESERVA.filter(
+  (campo) => !(CAMPOS_IMAGENES_RESERVA as readonly string[]).includes(campo),
+);
+
+/**
+ * `select` de Prisma de cada lote del barrido, derivado de las listas de arriba.
+ *
+ * Viven aquí y no en la ruta porque un `+server.ts` solo puede exportar
+ * handlers y `config`: la ruta los importa y los usa tal cual, así que añadir un
+ * campo a `CAMPOS_PII_RESERVA` lo mete en el `where` y en el `select` a la vez.
+ */
+export const SELECT_PII_RESERVA = selectDeCampos(CAMPOS_PII_RESERVA_TEXTO);
+export const SELECT_PII_IMAGENES = selectDeCampos(CAMPOS_IMAGENES_RESERVA);
+
 type Claves = { cifrado: Buffer; indice: Buffer };
 
 let clavesCache: Claves | null = null;
