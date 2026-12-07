@@ -139,8 +139,9 @@ function fullReservation(): Obj {
 const SELECTED = flatten(PUBLIC_RESERVATION_SELECT as unknown as Obj);
 
 /**
- * Nombres de campo prohibidos, a cualquier profundidad: la comprobación es por
- * `endsWith('.nombre')`, así que `token` cubre también `payment.token`.
+ * Nombres de campo prohibidos, a cualquier profundidad: la comprobación mira el
+ * último tramo de la ruta de la allowlist, así que `token` cubre también
+ * `payment.token` y `customerName` cubriría `vehicle.customerName`.
  */
 const FORBIDDEN = [
 	'token',
@@ -203,8 +204,13 @@ beforeEach(() => {
 
 describe('GET /api/reservations — vista pública', () => {
 	it('la allowlist no selecciona token, ids de pasarela ni PII', () => {
+		// El último tramo de la ruta, no la ruta entera: `payment.token` también
+		// cuenta como `token`.
+		const selecciona = (field: string) =>
+			SELECTED.some((path) => path === field || path.endsWith(`.${field}`));
+
 		for (const field of FORBIDDEN) {
-			expect(SELECTED, `la vista pública no debe seleccionar ${field}`).not.toContain(field);
+			expect(selecciona(field), `la vista pública no debe seleccionar ${field}`).toBe(false);
 		}
 		// Lo que el comprobante necesita sí sigue en la allowlist.
 		expect(SELECTED).toEqual(
