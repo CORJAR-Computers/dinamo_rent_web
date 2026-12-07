@@ -1,0 +1,111 @@
+import type { RequestHandler } from "./$types";
+import { dbSinPii } from "#lib/server/db.js";
+import { isCronAuthorized } from "#lib/server/cronAuth.js";
+import {
+  corteDeRetencion,
+  DIAS_RETENCION_FOTOS,
+  leerLotePurga,
+  purgarFotosLote,
+} from "#lib/server/purgaFotos.js";
+
+/**
+ * Tope de pasadas por corrida. Con el lote de defecto (100) son 10.000 filas
+ * como máximo; el tope real es el presupuesto de tiempo. Lo que no quepa se
+ * retoma en la corrida siguiente: la purga es idempotente, así que repetir no
+ * cuesta más que volver a leer.
+ */
+const MAX_PASADAS = 100;
+/**
+ * Presupuesto de reloj. Una pasada son tres consultas (contar, leer, escribir);
+ * con miles de filas conviene cortar antes del límite de la función y dejar el
+ * resto al día siguiente, en lugar de terminar en un 504 sin respuesta.
+ */
+const PRESUPUESTO_MS = 25_000;
+
+/**
+ * Purga diaria de las fotos del expediente (`vercel.json`).
+ *
+ * Cadencia: una sola corrida cada 24 h (06:00 UTC), la misma que Evertec exige
+ * para la sonda P2P (un barrido al día). Con una pasada diaria la retención
+ * efectiva de una reserva es de 90 a 91 días: se purga en la primera ejecución
+ * posterior al corte, y lo que no cabe en esa ejecución se retoma a la siguiente.
+ *
+ * Autorización: `isCronAuthorized` (Bearer `$CRON_SECRET` y nada más; el token
+ * del mostrador no dispara tareas programadas). No hay simulación por defecto:
+ * un cron que solo contara no retendría nada. Para revisar el alcance sin
+ * borrar, `?dryRun=true`.
+ *
+ * No toca el contrato del ERP: la purga escribe `NULL` en las mismas columnas
+ * que el feed ya pide; el sync no cambia ni deja de servirlas.
+ */
+export const GET: RequestHandler = async ({ request, url }) => {
+  if (!isCronAuthorized(request, url)) {
+    return Response.json(
+      { ok: false, error: "No autorizado para ejecutar la purga de fotos." },
+      { status: 401 },
+    );
+  }
+
+  try {
+    const dryRunParam = url.searchParams.get("dryRun");
+    const dryRun = dryRunParam === "true" || dryRunParam === "1";
+    const lote = leerLotePurga(url.searchParams.get("lote"));
+    const corte = corteDeRetencion();
+    const limite = Date.now() + PRESUPUESTO_MS;
+
+    let pasadas = 0;
+    let pendientesIniciales = 0;
+    let procesadas = 0;
+    let purgadas = 0;
+    let restantes = 0;
+    const codigos: string[] = [];
+
+    while (pasadas < MAX_PASADAS) {
+      const paso = await purgarFotosLote(dbSinPii, {
+        corte,
+        lote,
+        aplicar: !dryRun,
+      });
+
+      if (pasadas === 0) pendientesIniciales = paso.pendientesAntes;
+      pasadas += 1;
+      procesadas += paso.procesadas;
+      purgadas += paso.purgadas;
+      codigos.push(...paso.codigos);
+      restantes = paso.restantes;
+
+      // En simulación basta una pasada: no se escribe nada y `restantes` ya
+      // refleja la cola completa. En real se sigue hasta vaciar o agotar.
+      if (dryRun || restantes === 0 || paso.purgadas === 0) break;
+      if (Date.now() > limite) break;
+    }
+
+    if (!dryRun && restantes > 0) {
+      console.warn(
+        `[Cronjob Purga Fotos] Quedan ${restantes} reservas pendientes tras ${pasadas} pasada(s); se retoman en la corrida siguiente.`,
+      );
+    }
+
+    return Response.json({
+      ok: true,
+      timestamp: new Date().toISOString(),
+      dias: DIAS_RETENCION_FOTOS,
+      corte: corte.toISOString(),
+      lote,
+      dryRun,
+      pasadas,
+      pendientesIniciales,
+      procesadas,
+      purgadas,
+      restantes,
+      completada: restantes === 0,
+      codigos,
+    });
+  } catch (err) {
+    console.error("[Cronjob Purga Fotos Error]:", err);
+    return Response.json(
+      { ok: false, error: (err as Error).message },
+      { status: 500 },
+    );
+  }
+};

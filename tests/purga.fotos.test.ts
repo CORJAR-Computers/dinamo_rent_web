@@ -1,0 +1,355 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DIAS_RETENCION_FOTOS,
+  corteDeRetencion,
+} from "../src/lib/server/purgaFotos.js";
+import { crearPrismaFalso, type Fila } from "./helpers/fakePrisma.js";
+
+/**
+ * Cron de purga de las fotos del expediente (`/api/cron/purgar-fotos`).
+ *
+ * Lo que se comprueba es la regla, no el SQL: el Prisma de mentira compartido
+ * evalúa el `where` con la lógica de tres valores de Postgres, así que un
+ * filtro mal escrito (por ejemplo, uno que casara con columnas nulas o vacías)
+ * se vería aquí.
+ *
+ * Las reservas de prueba llevan las fotos en claro. Da igual: la purga usa
+ * `dbSinPii` y no descifra nada, solo escribe `NULL`.
+ *
+ * La retención se cuenta desde `returnDate` (devolución prevista): este árbol
+ * no tiene `returnedAt`, y añadirlo al sync cambiaría el contrato del ERP.
+ */
+
+const { crudo, store, escrituras, limpiar } = crearPrismaFalso();
+
+vi.mock("#lib/server/db.js", () => ({ dbSinPii: crudo }));
+
+const { GET } =
+  (await import("../src/routes/api/cron/purgar-fotos/+server.js")) as unknown as {
+    GET: (ctx: unknown) => Promise<Response>;
+  };
+
+const DIA = 24 * 60 * 60 * 1000;
+const CRON_SECRET = "cron-secret-pruebas";
+
+/** Una fecha de hace `dias` días (o dentro de `dias`, si es negativa). */
+function hace(dias: number): Date {
+  return new Date(Date.now() - dias * DIA);
+}
+
+function foto(relleno: string): string {
+  return `data:image/webp;base64,${relleno.repeat(32)}`;
+}
+
+const FOTOS = {
+  docPhotoUrl: foto("QUJD"),
+  licensePhotoUrl: foto("REVGRw"),
+  signatureDataUrl: foto("U0lHTkFUVVJF"),
+};
+
+type Respuesta = {
+  ok: boolean;
+  error?: string;
+  dias: number;
+  corte: string;
+  lote: number;
+  dryRun: boolean;
+  pasadas: number;
+  pendientesIniciales: number;
+  procesadas: number;
+  purgadas: number;
+  restantes: number;
+  completada: boolean;
+  codigos: string[];
+};
+
+let ordinal = 0;
+
+/** Reserva con la forma mínima que mira la purga. */
+function reserva(extra: Fila): Fila {
+  ordinal += 1;
+  return {
+    id: `res_${ordinal}`,
+    code: `DIN-2026-${String(ordinal).padStart(5, "0")}`,
+    status: "FINALIZADA",
+    customerName: "Ana",
+    customerLastname: "Pérez",
+    customerIdNumber: "1020304050",
+    returnDate: hace(200),
+    docPhotoUrl: null,
+    licensePhotoUrl: null,
+    signatureDataUrl: null,
+    ...extra,
+  };
+}
+
+async function correr(
+  params = "",
+  headers: Record<string, string> = { authorization: `Bearer ${CRON_SECRET}` },
+): Promise<{ status: number; body: Respuesta }> {
+  const url = new URL(`http://localhost/api/cron/purgar-fotos${params}`);
+  const respuesta = await GET({
+    request: new Request(url, { headers }),
+    url,
+  });
+  return {
+    status: respuesta.status,
+    body: (await respuesta.json()) as Respuesta,
+  };
+}
+
+function sinFotos(fila: Fila): boolean {
+  return (
+    fila.docPhotoUrl === null &&
+    fila.licensePhotoUrl === null &&
+    fila.signatureDataUrl === null
+  );
+}
+
+beforeEach(() => {
+  process.env.CRON_SECRET = CRON_SECRET;
+  delete process.env.DESKTOP_SYNC_TOKEN;
+  limpiar();
+  ordinal = 0;
+});
+
+describe("GET /api/cron/purgar-fotos — autorización", () => {
+  it("exige la auth de cron y no toca nada sin ella", async () => {
+    store.reservations.push(reserva({ ...FOTOS }));
+
+    const { status, body } = await correr("", {});
+
+    expect(status).toBe(401);
+    expect(body.ok).toBe(false);
+    expect(body.error).toMatch(/no autorizado/i);
+    expect(escrituras.reservation).toBe(0);
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+  });
+
+  it("rechaza un bearer que no es el secreto, incluso en dryRun", async () => {
+    store.reservations.push(reserva({ ...FOTOS }));
+
+    const { status } = await correr("?dryRun=true", {
+      authorization: "Bearer otro-secreto",
+    });
+
+    expect(status).toBe(401);
+    expect(escrituras.reservation).toBe(0);
+    expect(store.reservations[0].signatureDataUrl).toBe(
+      FOTOS.signatureDataUrl,
+    );
+  });
+});
+
+describe("GET /api/cron/purgar-fotos — simulación", () => {
+  it("cuenta y lista códigos sin escribir nada", async () => {
+    store.reservations.push(reserva({ ...FOTOS }));
+
+    const { status, body } = await correr("?dryRun=true");
+
+    expect(status).toBe(200);
+    expect(body.ok).toBe(true);
+    expect(body.dryRun).toBe(true);
+    expect(body.dias).toBe(DIAS_RETENCION_FOTOS);
+    // El corte es una fecha, no el reloj: se puede comprobar sin flakear.
+    const margen = Math.abs(
+      new Date(body.corte).getTime() - corteDeRetencion(new Date()).getTime(),
+    );
+    expect(margen).toBeLessThan(60_000);
+
+    expect(body.pendientesIniciales).toBe(1);
+    expect(body.procesadas).toBe(1);
+    expect(body.purgadas).toBe(0);
+    // Sin escribir, lo pendiente sigue pendiente: es lo que anuncia la simulación.
+    expect(body.restantes).toBe(1);
+    expect(body.completada).toBe(false);
+    expect(body.codigos).toEqual(["DIN-2026-00001"]);
+
+    expect(escrituras.reservation).toBe(0);
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+    expect(store.reservations[0].signatureDataUrl).toBe(
+      FOTOS.signatureDataUrl,
+    );
+  });
+
+  it("aplicar hace exactamente lo que anunció la simulación", async () => {
+    store.reservations.push(reserva({ ...FOTOS }));
+
+    const simulacion = await correr("?dryRun=true");
+    const real = await correr();
+
+    expect(real.body.dryRun).toBe(false);
+    expect(real.body.purgadas).toBe(simulacion.body.pendientesIniciales);
+    expect(real.body.restantes).toBe(0);
+    expect(real.body.completada).toBe(true);
+    expect(sinFotos(store.reservations[0])).toBe(true);
+  });
+});
+
+describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
+  it("borra las tres fotos y deja intacto el resto del expediente", async () => {
+    store.reservations.push(reserva({ ...FOTOS }));
+
+    await correr();
+
+    const fila = store.reservations[0] as Fila;
+    expect(sinFotos(fila)).toBe(true);
+    // La firma entra igual que el documento y la licencia.
+    expect(fila.signatureDataUrl).toBeNull();
+    // Lo que no es imagen no se toca: el expediente sigue para contabilidad.
+    expect(fila.customerName).toBe("Ana");
+    expect(fila.customerLastname).toBe("Pérez");
+    expect(fila.customerIdNumber).toBe("1020304050");
+    expect(fila.status).toBe("FINALIZADA");
+  });
+
+  it("respeta el borde de los 90 días", async () => {
+    // 91 días: ya fuera de retención. 89 días: aún dentro.
+    store.reservations.push(
+      reserva({ ...FOTOS, code: "DIN-VIEJA", returnDate: hace(DIAS_RETENCION_FOTOS + 1) }),
+      reserva({ ...FOTOS, code: "DIN-RECIENTE", returnDate: hace(DIAS_RETENCION_FOTOS - 1) }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.purgadas).toBe(1);
+    expect(body.codigos).toEqual(["DIN-VIEJA"]);
+    expect(sinFotos(store.reservations[0])).toBe(true);
+    expect(store.reservations[1].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+    expect(store.reservations[1].signatureDataUrl).toBe(
+      FOTOS.signatureDataUrl,
+    );
+  });
+
+  it("el corte son exactamente 90 días antes", () => {
+    expect(
+      corteDeRetencion(new Date("2026-06-01T00:00:00.000Z")).toISOString(),
+    ).toBe("2026-03-03T00:00:00.000Z");
+  });
+
+  it("purga una reserva con firma aunque no tenga cédula ni licencia", async () => {
+    store.reservations.push(
+      reserva({
+        customerIdNumber: "",
+        docPhotoUrl: null,
+        licensePhotoUrl: null,
+        signatureDataUrl: FOTOS.signatureDataUrl,
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.pendientesIniciales).toBe(1);
+    expect(body.purgadas).toBe(1);
+    expect(sinFotos(store.reservations[0])).toBe(true);
+  });
+
+  it("respeta las reservas recientes, aunque estén cerradas", async () => {
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        status: "FINALIZADA",
+        returnDate: hace(DIAS_RETENCION_FOTOS - 10),
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.pendientesIniciales).toBe(0);
+    expect(body.purgadas).toBe(0);
+    expect(escrituras.reservation).toBe(0);
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+    expect(store.reservations[0].licensePhotoUrl).toBe(
+      FOTOS.licensePhotoUrl,
+    );
+  });
+
+  it("incluye las canceladas", async () => {
+    store.reservations.push(
+      reserva({ ...FOTOS, status: "CANCELADA", returnDate: hace(150) }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.purgadas).toBe(1);
+    expect(sinFotos(store.reservations[0])).toBe(true);
+  });
+
+  it("ignora las reservas sin fotos y las columnas vacías", async () => {
+    store.reservations.push(
+      reserva({ docPhotoUrl: null, licensePhotoUrl: null, signatureDataUrl: null }),
+    );
+    // Cadena vacía: la columna tiene algo, pero no es una imagen.
+    store.reservations.push(
+      reserva({ docPhotoUrl: "", licensePhotoUrl: "", signatureDataUrl: "" }),
+    );
+    // Solo una foto: se purga igual y las otras dos siguen nulas.
+    store.reservations.push(reserva({ licensePhotoUrl: FOTOS.licensePhotoUrl }));
+
+    const { body } = await correr();
+
+    expect(body.pendientesIniciales).toBe(1);
+    expect(body.purgadas).toBe(1);
+    expect(store.reservations[1].docPhotoUrl).toBe("");
+    expect(sinFotos(store.reservations[2])).toBe(true);
+  });
+});
+
+describe("GET /api/cron/purgar-fotos — idempotencia y lotes", () => {
+  it("la segunda ejecución no reescribe nada", async () => {
+    store.reservations.push(reserva({ ...FOTOS }));
+
+    const primera = await correr();
+    expect(primera.body.purgadas).toBe(1);
+    expect(escrituras.reservation).toBe(1);
+
+    const segunda = await correr();
+
+    expect(segunda.body.pendientesIniciales).toBe(0);
+    expect(segunda.body.procesadas).toBe(0);
+    expect(segunda.body.purgadas).toBe(0);
+    expect(segunda.body.restantes).toBe(0);
+    expect(escrituras.reservation).toBe(1);
+  });
+
+  it("drena todos los lotes en una sola corrida", async () => {
+    for (let i = 0; i < 3; i += 1) {
+      store.reservations.push(reserva({ ...FOTOS, returnDate: hace(200 + i) }));
+    }
+
+    const { body } = await correr("?lote=1");
+
+    expect(body.lote).toBe(1);
+    expect(body.pasadas).toBe(3);
+    expect(body.procesadas).toBe(3);
+    expect(body.purgadas).toBe(3);
+    expect(body.restantes).toBe(0);
+    expect(body.completada).toBe(true);
+    // Una escritura por pasada, no una por fila.
+    expect(escrituras.reservation).toBe(3);
+    expect(store.reservations.every((fila) => sinFotos(fila))).toBe(true);
+
+    // Y una tercera llamada ya no encuentra nada.
+    const final = await correr("?lote=1");
+    expect(final.body.pendientesIniciales).toBe(0);
+    expect(final.body.pasadas).toBe(1);
+    expect(escrituras.reservation).toBe(3);
+  });
+
+  it("lee como mucho el lote pedido, en orden de devolución más antigua", async () => {
+    store.reservations.push(
+      reserva({ ...FOTOS, returnDate: hace(200) }),
+      reserva({ ...FOTOS, returnDate: hace(400) }),
+      reserva({ ...FOTOS, returnDate: hace(300) }),
+    );
+
+    const { body } = await correr("?dryRun=true&lote=2");
+
+    expect(body.lote).toBe(2);
+    expect(body.procesadas).toBe(2);
+    expect(body.pendientesIniciales).toBe(3);
+    expect(body.restantes).toBe(3);
+    // Las dos más antiguas primero: DIN-2026-00002 (400) y …00003 (300).
+    expect(body.codigos).toEqual(["DIN-2026-00002", "DIN-2026-00003"]);
+  });
+});
