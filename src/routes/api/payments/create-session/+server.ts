@@ -1,5 +1,6 @@
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
+import { SIN_FOTOS_EXPEDIENTE } from '#lib/server/pii.js';
 import { createPaymentSession, queryPaymentSession } from '#lib/server/placetopay.js';
 import { checkRateLimit } from '#lib/server/rateLimit.js';
 import { bumpSyncRevision } from '#lib/server/syncEvents.js';
@@ -50,6 +51,8 @@ export const POST: RequestHandler = async ({ request, url, getClientAddress }) =
 
     const reservation = await db.reservation.findUnique({
       where: { id: reservationId },
+      // La pasarela no necesita el expediente: se omite para no descifrarlo.
+      omit: SIN_FOTOS_EXPEDIENTE,
       include: { vehicle: true, payment: true },
     });
 

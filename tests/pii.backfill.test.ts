@@ -200,22 +200,56 @@ describe("POST /api/admin/pii/cifrar — dryRun", () => {
 });
 
 describe("POST /api/admin/pii/cifrar — fotos del expediente", () => {
-  it("cifra las fotos en su propio lote y deja de contarlas", async () => {
-    const foto = `data:image/webp;base64,${'A'.repeat(64)}`;
+  const FOTO = (relleno: string) => `data:image/webp;base64,${relleno.repeat(64)}`;
+  const FOTOS = {
+    docPhotoUrl: FOTO("A"),
+    licensePhotoUrl: FOTO("B"),
+    signatureDataUrl: FOTO("C"),
+  };
+
+  it("cifra las tres fotos en su propio lote y deja de contarlas", async () => {
+    store.reservations.push(reserva({ ...FOTOS }, 1));
+
+    const { body } = await correr();
+
+    expect(body.imagenes.escritas).toBe(1);
+    expect(body.imagenes.restantes).toBe(0);
+    // La firma entra igual que el documento y la licencia.
+    for (const campo of ["docPhotoUrl", "licensePhotoUrl", "signatureDataUrl"] as const) {
+      expect(cifrado(store.reservations[0][campo]), campo).toBe(true);
+      expect(store.reservations[0][campo], campo).not.toContain("data:image");
+    }
+
+    // Segunda pasada: ya no queda nada pendiente y no se reescribe.
+    const segunda = await correr();
+    expect(segunda.body.imagenes.pendientesAntes).toBe(0);
+    expect(segunda.body.imagenes.escritas).toBe(0);
+  });
+
+  it("no reescribe una foto ya cifrada y conserva su ciphertext", async () => {
+    // Fila a medio migrar: el documento ya es ciphertext, la licencia sigue en
+    // claro. El barrido debe tocar solo lo que falta.
+    const yaCifrada = datosReservaCifrados({ docPhotoUrl: FOTOS.docPhotoUrl })
+      .docPhotoUrl as string;
     store.reservations.push(
-      reserva({ docPhotoUrl: foto, licensePhotoUrl: foto }, 1),
+      reserva(
+        {
+          docPhotoUrl: yaCifrada,
+          licensePhotoUrl: FOTOS.licensePhotoUrl,
+          signatureDataUrl: null,
+        },
+        1,
+      ),
     );
 
     const { body } = await correr();
 
     expect(body.imagenes.escritas).toBe(1);
     expect(body.imagenes.restantes).toBe(0);
-    expect(cifrado(store.reservations[0].docPhotoUrl)).toBe(true);
-
-    // Segunda pasada: ya no queda nada pendiente y no se reescribe.
-    const segunda = await correr();
-    expect(segunda.body.imagenes.pendientesAntes).toBe(0);
-    expect(segunda.body.imagenes.escritas).toBe(0);
+    // El ciphertext previo no se vuelve a cifrar (quedaría ilegible).
+    expect(store.reservations[0].docPhotoUrl).toBe(yaCifrada);
+    expect(cifrado(store.reservations[0].licensePhotoUrl)).toBe(true);
+    expect(store.reservations[0].signatureDataUrl).toBeNull();
   });
 });
 

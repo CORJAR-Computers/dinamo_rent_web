@@ -94,12 +94,22 @@ function columnasEnClaro<T>(campos: readonly string[]): T[] {
  * filas sin documento pero con nombre o correo en claro (las de mostrador con
  * cédula opcional) también se migran, y las que ya solo tienen columnas vacías
  * o cifradas salen de pendientes y el contador converge.
+ *
+ * Las fotos se apartan del lote de texto y se cuentan en el suyo: el barrido
+ * sale de `CAMPOS_PII_RESERVA` (que las incluye), pero cargarlas junto al resto
+ * sería hasta 6 MB por fila en un lote de 100. La partición se deriva de los dos
+ * arrays, no de una lista copiada a mano, así que un campo personal nuevo entra
+ * solo.
  */
+const CAMPOS_RESERVA_TEXTO = CAMPOS_PII_RESERVA.filter(
+  (campo) => !(CAMPOS_IMAGENES_RESERVA as readonly string[]).includes(campo),
+);
+
 const PENDIENTE_CLIENTE: Prisma.CustomerWhereInput = {
   OR: columnasEnClaro<Prisma.CustomerWhereInput>(CAMPOS_PII_CLIENTE),
 };
 const PENDIENTE_RESERVA: Prisma.ReservationWhereInput = {
-  OR: columnasEnClaro<Prisma.ReservationWhereInput>(CAMPOS_PII_RESERVA),
+  OR: columnasEnClaro<Prisma.ReservationWhereInput>(CAMPOS_RESERVA_TEXTO),
 };
 const PENDIENTE_IMAGENES: Prisma.ReservationWhereInput = {
   OR: columnasEnClaro<Prisma.ReservationWhereInput>(CAMPOS_IMAGENES_RESERVA),

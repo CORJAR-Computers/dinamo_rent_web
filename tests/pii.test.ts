@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  CAMPOS_IMAGENES_RESERVA,
+  CAMPOS_PII_RESERVA,
   PREFIJO_CIFRADO,
   cifrar,
   clienteDescifrado,
   datosClienteCifrados,
   datosReservaCifrados,
   descifrar,
-  descifrarImagenesReserva,
   esCifrado,
   extensionPii,
   hashDocumento,
@@ -148,22 +149,35 @@ describe("pii — datos de escritura y lectura", () => {
     expect(String(datos.docPhotoUrl)).not.toContain("data:image");
   });
 
-  it("no descifra las fotos en las lecturas normales", () => {
+  it("tiene las tres fotos del expediente entre los campos personales", () => {
+    // Si alguien las saca de la lista, dejan de cifrarse al escribir y de
+    // descifrarse al leer: este test es el que lo impide.
+    expect(CAMPOS_PII_RESERVA).toEqual(
+      expect.arrayContaining([
+        "docPhotoUrl",
+        "licensePhotoUrl",
+        "signatureDataUrl",
+      ]),
+    );
+    for (const campo of CAMPOS_IMAGENES_RESERVA) {
+      expect(CAMPOS_PII_RESERVA).toContain(campo);
+    }
+  });
+
+  it("descifra las fotos en cualquier lectura que las traiga", () => {
     const fila = reservaDescifrada({
       customerName: cifrar("Ana"),
       docPhotoUrl: cifrar("data:image/webp;base64,AAAA"),
       licensePhotoUrl: null,
     });
 
-    // El texto vuelve en claro; las fotos siguen cifradas porque son megabytes
-    // y solo las descifra la ruta que las sirve al ERP.
+    // El texto y las imágenes vuelven en claro: la extensión solo toca las claves
+    // que vengan en la fila, así que un `select` que no las pida no paga nada.
     expect(fila.customerName).toBe("Ana");
-    expect(esCifrado(fila.docPhotoUrl)).toBe(true);
-    expect(descifrarImagenesReserva(fila).docPhotoUrl).toBe(
-      "data:image/webp;base64,AAAA",
-    );
+    expect(fila.docPhotoUrl).toBe("data:image/webp;base64,AAAA");
+    expect(esCifrado(fila.docPhotoUrl)).toBe(false);
     // Un `null` no se toca: no hay nada que descifrar.
-    expect(descifrarImagenesReserva(fila).licensePhotoUrl).toBeNull();
+    expect(fila.licensePhotoUrl).toBeNull();
   });
 
   it("cifra el cliente y rellena sus índices ciegos", () => {

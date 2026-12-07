@@ -2,7 +2,6 @@ import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
 import { verifySyncToken, isUserAdmin } from '#lib/server/adminAuth.js';
 import { OPERATIONAL_STATUSES } from '#lib/server/syncEvents.js';
-import { descifrarImagenesReserva } from '#lib/server/pii.js';
 import {
   ENTIDAD_CUSTOMER,
   ENTIDAD_RESERVATION,
@@ -97,9 +96,10 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
 
       return Response.json({
         ok: true,
-        // Las fotos del expediente viajan cifradas en la base; al ERP le sirven
-        // en claro, y esta es una de las dos únicas rutas que las descifra.
-        reservation: descifrarImagenesReserva(reservation),
+        // Las fotos del expediente viajan cifradas en la base; el `select` las
+        // pide y la extensión de Prisma las descifra antes de responder, que es
+        // lo que el ERP necesita.
+        reservation,
       });
     }
 
@@ -140,7 +140,7 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
         ok: true,
         count: pendingReservations.length,
         hasMore,
-        reservations: pendingReservations.map(descifrarImagenesReserva),
+        reservations: pendingReservations,
       });
     }
 
