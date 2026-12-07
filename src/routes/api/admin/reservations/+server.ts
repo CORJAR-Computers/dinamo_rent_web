@@ -1,6 +1,7 @@
 import { type RequestHandler } from '@sveltejs/kit';
 import { prisma } from '#lib/server/db.js';
 import { isUserAdmin } from '#lib/server/adminAuth.js';
+import { SIN_FOTOS_EXPEDIENTE } from '#lib/server/pii.js';
 
 export const GET: RequestHandler = async ({ cookies }) => {
 	if (!isUserAdmin(cookies)) {
@@ -10,6 +11,10 @@ export const GET: RequestHandler = async ({ cookies }) => {
 	try {
 		const reservations = await prisma.reservation.findMany({
 			orderBy: { createdAt: 'desc' },
+			// El panel lista reservas, no expedientes: las fotos son hasta 2 MB cada
+			// una y no se muestran aquí. Al omitirlas la extensión no las descifra y
+			// la respuesta no arrastra megabytes de ciphertext.
+			omit: SIN_FOTOS_EXPEDIENTE,
 			include: {
 				vehicle: {
 					select: {

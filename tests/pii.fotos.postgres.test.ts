@@ -25,8 +25,8 @@ import {
  *     `signatureDataUrl` es `text` sin límite, así que el sobre cifrado (+33 %
  *     sobre un data URL de 2 MB) no se trunca.
  *  2. Escribir con la extensión deja las tres fotos cifradas en la base y
- *     `reservaDescifrada` las devuelve **todavía** cifradas (solo las descifra
- *     la ruta que las sirve).
+ *     leerlas por la extensión (`findUnique`, como la ficha del panel) las
+ *     devuelve byte a byte.
  *  3. El backfill `/api/admin/pii/cifrar` migra las fotos heredadas, baja
  *     `restantes` a 0 y es idempotente.
  *  4. Recorrido de ida y vuelta por las tres rutas del ERP
@@ -285,11 +285,13 @@ describePg('fotos del expediente — Postgres real', () => {
     })) as unknown as Reserva;
 
     expect(leida.customerName).toBe('Ana');
-    // `reservaDescifrada` corre en cada lectura; las fotos siguen cifradas.
+    // La extensión descifra también el expediente cuando la fila lo trae.
     for (const campo of ['docPhotoUrl', 'licensePhotoUrl', 'signatureDataUrl'] as const) {
-      expect(String(leida[campo]).startsWith(PREFIJO_CIFRADO), campo).toBe(true);
+      expect(String(leida[campo]).startsWith(PREFIJO_CIFRADO), campo).toBe(false);
+      expect(leida[campo], campo).toBe(FOTOS[campo]);
     }
-    expect(reservaDescifrada(leida).docPhotoUrl).toBe(leida.docPhotoUrl);
+    // `reservaDescifrada` no vuelve a tocar lo que ya llega en claro.
+    expect(reservaDescifrada(leida).docPhotoUrl).toBe(FOTOS.docPhotoUrl);
   });
 
   it('el backfill cifra las fotos heredadas, llega a restantes 0 y es idempotente', async () => {
