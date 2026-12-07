@@ -473,6 +473,22 @@ describe('cron diario — autorización de la sonda', () => {
 		expect(res.status).toBe(401);
 	});
 
+	it('rechaza el token del mostrador: los crons solo aceptan CRON_SECRET', async () => {
+		vi.stubEnv('NODE_ENV', 'production');
+		vi.stubEnv('CRON_SECRET', 'secreto-real');
+		vi.stubEnv('DESKTOP_SYNC_TOKEN', 'token-del-mostrador');
+
+		// Cabecera propia del poller del ERP y bearer con el mismo valor: ninguna cuela.
+		const porCabecera = await run('', { headers: { 'x-sync-token': 'token-del-mostrador' } });
+		expect(porCabecera.status).toBe(401);
+
+		const porBearer = await run('', bearer('token-del-mostrador'));
+		expect(porBearer.status).toBe(401);
+
+		// La petición muere antes de tocar la base.
+		expect(state.findManyArgs).toHaveLength(0);
+	});
+
 	it('sin CRON_SECRET en producción no autoriza ningún bearer', async () => {
 		vi.stubEnv('NODE_ENV', 'production');
 		vi.stubEnv('CRON_SECRET', '');

@@ -42,9 +42,9 @@ const PENDING_QUERY_TIMEOUT_MS = 10_000;
 export const GET: RequestHandler = async ({ request, url }) => {
   try {
     // Control de seguridad de la sonda: **siempre** hay que autorizar.
-    // Vía principal: `Authorization: Bearer $CRON_SECRET` (Vercel Cron la añade
-    // sola cuando existe en el proyecto); `DESKTOP_SYNC_TOKEN` sigue valiendo
-    // para el mostrador. El detalle está en `isCronAuthorized`.
+    // Única vía: `Authorization: Bearer $CRON_SECRET` (Vercel Cron la añade
+    // sola cuando existe en el proyecto); el token del mostrador ya no autoriza
+    // tareas programadas. El detalle está en `isCronAuthorized`.
     if (!isCronAuthorized(request, url)) {
       return Response.json(
         { ok: false, error: 'No autorizado para ejecutar la sonda.' },

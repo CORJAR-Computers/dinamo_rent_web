@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { verifySyncToken } from '#lib/server/adminAuth.js';
 
 /** Comparación en tiempo constante para el bearer de las tareas programadas. */
 export function safeEqual(a: string, b: string): boolean {
@@ -16,10 +15,14 @@ export function safeEqual(a: string, b: string): boolean {
 /**
  * Autoriza una tarea programada (`/api/cron/*`).
  *
- * Vía principal: `Authorization: Bearer $CRON_SECRET`. Vercel Cron añade esa
+ * Única vía: `Authorization: Bearer $CRON_SECRET`. Vercel Cron añade esa
  * cabecera por sí solo cuando `CRON_SECRET` existe en el proyecto, y es también
- * la forma de dispararla a mano. `DESKTOP_SYNC_TOKEN` sigue valiendo para el
- * mostrador.
+ * la forma de dispararla a mano.
+ *
+ * `DESKTOP_SYNC_TOKEN` **no** autoriza crons: separación de alcance. El token
+ * del mostrador lee reservas con PII y datos de tarjeta; no debe además
+ * ejecutar tareas que mueven pagos o purgas. Por eso este módulo ya no consulta
+ * `verifySyncToken`.
  *
  * No se acepta el User-Agent `vercel-cron` (se puede falsificar), ni un token
  * por defecto cuando falta el secreto, ni `?token=` en la URL (acaba en logs).
@@ -35,10 +38,9 @@ export function isCronAuthorized(request: Request, url: URL): boolean {
 	const isAuthorizedCron = Boolean(
 		cronSecret && providedBearer && safeEqual(providedBearer, cronSecret)
 	);
-	const isSyncToken = verifySyncToken(request);
 	const isLocalTestShortcut = !isProduction && url.searchParams.get('test') === 'true';
 
-	if (!isAuthorizedCron && !isSyncToken && !isLocalTestShortcut) {
+	if (!isAuthorizedCron && !isLocalTestShortcut) {
 		if (isProduction && !cronSecret) {
 			console.error('[Cron] CRON_SECRET no está configurada: ejecución rechazada (fail closed).');
 		}
