@@ -1,6 +1,7 @@
 import { type RequestEvent } from '@sveltejs/kit';
 import { db } from '#lib/server/db.js';
 import { isUserAdmin } from '#lib/server/adminAuth.js';
+import { SIN_FOTOS_EXPEDIENTE } from '#lib/server/pii.js';
 import { invalidateToken } from '#lib/server/placetopay.js';
 import { bumpSyncRevision } from '#lib/server/syncEvents.js';
 
@@ -33,6 +34,8 @@ export const POST = async ({ request, cookies }: RequestEvent) => {
 
 		const reservation = await db.reservation.findUnique({
 			where: { id: reservationId },
+			// Invalidar un token no toca el expediente: se omite y no se descifra.
+			omit: SIN_FOTOS_EXPEDIENTE,
 			include: { payment: true },
 		});
 

@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
 import { isUserAdmin } from '#lib/server/adminAuth.js';
+import { SIN_FOTOS_EXPEDIENTE } from '#lib/server/pii.js';
 import { createSubscriptionSession } from '#lib/server/placetopay.js';
 
 /**
@@ -32,6 +33,8 @@ export const POST: RequestHandler = async ({ request, url, cookies, getClientAdd
 
     const reservation = await db.reservation.findUnique({
       where: { id: reservationId },
+      // Retokenizar no toca el expediente: se omite y no se descifra.
+      omit: SIN_FOTOS_EXPEDIENTE,
       include: { payment: true },
     });
 
