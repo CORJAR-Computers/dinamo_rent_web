@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  CAMPOS_IMAGENES_RESERVA,
   CAMPOS_PII_CLIENTE,
+  CAMPOS_PII_RESERVA,
   PREFIJO_CIFRADO,
   datosClienteCifrados,
   datosReservaCifrados,
   hashDocumento,
   hashEmail,
   olvidarClaves,
+  selectDeCampos,
 } from "../src/lib/server/pii.js";
 import { crearPrismaFalso, type Fila } from "./helpers/fakePrisma.js";
 
@@ -37,9 +40,11 @@ const { crudo, store, escrituras, limpiar } = crearPrismaFalso();
 
 vi.mock("#lib/server/db.js", () => ({ dbSinPii: crudo }));
 
-const { POST } =
+const { POST, SELECT_RESERVA, SELECT_IMAGENES } =
   (await import("../src/routes/api/admin/pii/cifrar/+server.js")) as unknown as {
     POST: (ctx: unknown) => Promise<Response>;
+    SELECT_RESERVA: Record<string, boolean>;
+    SELECT_IMAGENES: Record<string, boolean>;
   };
 
 const SIN_DATOS = Object.fromEntries(
@@ -513,5 +518,28 @@ describe("POST /api/admin/pii/cifrar — filas parcialmente cifradas", () => {
     expect(fila.customerIdNumberHash).toBe(previo.customerIdNumberHash);
     expect(fila.customerEmailHash).toBe(previo.customerEmailHash);
     expect(cifrado(fila.customerPhone)).toBe(true);
+  });
+});
+
+describe("POST /api/admin/pii/cifrar — select derivado de la lista", () => {
+  it("pide todos los campos personales, también los que se añadan mañana", () => {
+    const texto = CAMPOS_PII_RESERVA.filter(
+      (campo) => !(CAMPOS_IMAGENES_RESERVA as readonly string[]).includes(campo),
+    );
+
+    // El `where` ya salía de la lista, pero el `select` era una copia a mano: un
+    // campo nuevo quedaba marcado como pendiente y nunca se cifraba, así que
+    // `restantes` no bajaba de 0 y el bucle del runbook no terminaba. Comparar
+    // con la derivación caza esa copia antes de que llegue al runbook.
+    expect(SELECT_RESERVA).toEqual(selectDeCampos(texto));
+    expect(SELECT_IMAGENES).toEqual(selectDeCampos(CAMPOS_IMAGENES_RESERVA));
+
+    // La derivación no tiene lista blanca: un campo que todavía no existe entra
+    // solo, que es lo que hacía falta.
+    expect(selectDeCampos(["customerName", "campoFuturo"])).toEqual({
+      id: true,
+      customerName: true,
+      campoFuturo: true,
+    });
   });
 });

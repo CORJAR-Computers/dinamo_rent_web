@@ -103,6 +103,19 @@ export const CAMPOS_PII_RESERVA = [
   ...CAMPOS_IMAGENES_RESERVA,
 ] as const;
 
+/**
+ * `select` de Prisma que pide exactamente estas columnas, más el `id`.
+ *
+ * El barrido de datos (`/api/admin/pii/cifrar`) lo usa para que el `where` y el
+ * `select` salgan de la misma lista: si un campo personal nuevo entra en
+ * `CAMPOS_PII_RESERVA` y el `select` no lo trae, la fila se cuenta como
+ * pendiente y nunca se llega a cifrar, así que `restantes` no baja de 0 jamás y
+ * el bucle del runbook no termina. Derivándolo no hay dos listas que mantener.
+ */
+export function selectDeCampos(campos: readonly string[]) {
+  return { id: true, ...Object.fromEntries(campos.map((campo) => [campo, true])) };
+}
+
 type Claves = { cifrado: Buffer; indice: Buffer };
 
 let clavesCache: Claves | null = null;
