@@ -23,6 +23,18 @@ const MAX_PASADAS = 100;
 const PRESUPUESTO_MS = 25_000;
 
 /**
+ * Límite de la invocación, por encima del presupuesto de reloj.
+ *
+ * El plan del proyecto en Vercel es Hobby, que admite hasta 300 s de duración
+ * por función (y la usa por defecto con Fluid compute); se declaran 60 para que
+ * una pasada que empiece al filo de los 25 s pueda terminar y devolver el JSON.
+ * Sin declararlo, la función se corta con el límite por defecto y el cron muere
+ * en 504 sin decir cuántas reservas quedaban, que es justo el dato que se mira
+ * al día siguiente.
+ */
+export const config = { maxDuration: 60 };
+
+/**
  * Purga diaria de las fotos del expediente (`vercel.json`).
  *
  * Cadencia: una sola corrida cada 24 h (06:00 UTC), la misma que Evertec exige

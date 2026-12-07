@@ -24,9 +24,10 @@ const { crudo, store, escrituras, limpiar } = crearPrismaFalso();
 
 vi.mock("#lib/server/db.js", () => ({ dbSinPii: crudo }));
 
-const { GET } =
+const { GET, config } =
   (await import("../src/routes/api/cron/purgar-fotos/+server.js")) as unknown as {
     GET: (ctx: unknown) => Promise<Response>;
+    config: { maxDuration: number };
   };
 
 const DIA = 24 * 60 * 60 * 1000;
@@ -111,6 +112,17 @@ beforeEach(() => {
   delete process.env.DESKTOP_SYNC_TOKEN;
   limpiar();
   ordinal = 0;
+});
+
+describe("GET /api/cron/purgar-fotos — limite de la funcion", () => {
+  it("declara un maxDuration holgado sobre el presupuesto interno de 25 s", () => {
+    // El bucle corta a los 25 s, pero una pasada que empiece en ese filo todavía
+    // tiene que terminar y responder. Con el limite por defecto de la funcion
+    // la corrida moria antes y el cron quedaba en 504 sin avisar de la cola.
+    expect(config.maxDuration).toBeGreaterThanOrEqual(30);
+    // Y no se pide mas de lo que permite el plan (Hobby: 300 s por invocacion).
+    expect(config.maxDuration).toBeLessThanOrEqual(300);
+  });
 });
 
 describe("GET /api/cron/purgar-fotos — autorización", () => {
