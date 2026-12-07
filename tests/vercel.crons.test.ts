@@ -23,15 +23,21 @@ describe('vercel.json — programación de las tareas', () => {
 		expect(scheduleOf('/api/cron/p2p-check-pending')).toEqual(['0 8 * * *']);
 	});
 
-	it('la salud del feed sigue diaria a las 07:00 UTC', () => {
+		it('la salud del feed sigue diaria a las 07:00 UTC', () => {
 		expect(scheduleOf('/api/cron/sync-feed-health')).toEqual(['0 7 * * *']);
+	});
+
+	it('la purga de fotos corre una vez al día a las 06:00 UTC', () => {
+		expect(scheduleOf('/api/cron/purgar-fotos')).toEqual(['0 6 * * *']);
 	});
 
 	it('no hay tareas de más ni ninguna cada 10 minutos', () => {
 		expect(crons.map((cron) => cron.path).sort()).toEqual([
 			'/api/cron/p2p-check-pending',
+			'/api/cron/purgar-fotos',
 			'/api/cron/sync-feed-health'
 		]);
+
 		expect(crons.some((cron) => cron.schedule.includes('*/10'))).toBe(false);
 	});
 });
