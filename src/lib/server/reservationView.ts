@@ -8,8 +8,9 @@ import type { Prisma } from '#generated/client.js';
  *  - `payment.token` ni ids/procesos internos de la pasarela (`p2pRequestId`,
  *    `p2pProcessUrl`, `p2pOpType`, `p2pStatusMessage`): permitirían operar la
  *    tarjeta del cliente.
- *  - Datos de contacto o documento del conductor (`customerEmail`,
- *    `customerPhone`, `customerIdType`, `customerIdNumber`): el código de
+ *  - Datos del conductor, incluidos nombre y apellido (`customerName`,
+ *    `customerLastname`), y los de contacto o documento (`customerEmail`,
+ *    `customerPhone`, `customerIdType`, `customerIdNumber`). El código de
  *    reserva no es una credencial fuerte y no debe servir para cosechar PII.
  *  - Fotos del documento/licencia, firma y notas internas.
  */
@@ -31,8 +32,6 @@ export const PUBLIC_RESERVATION_SELECT = {
   totalAmount: true,
   insurancePlan: true,
   extras: true,
-  customerName: true,
-  customerLastname: true,
   synced: true,
   desktopRef: true,
   createdAt: true,

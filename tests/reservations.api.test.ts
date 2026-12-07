@@ -152,6 +152,8 @@ const FORBIDDEN = [
 	'p2pOpType',
 	'gatewayRef',
 	'customer',
+	'customerName',
+	'customerLastname',
 	'customerEmail',
 	'customerPhone',
 	'customerIdType',
@@ -206,7 +208,7 @@ describe('GET /api/reservations — vista pública', () => {
 		}
 		// Lo que el comprobante necesita sí sigue en la allowlist.
 		expect(SELECTED).toEqual(
-			expect.arrayContaining(['code', 'customerName', 'payment.cardLast4', 'payment.tokenStatus'])
+			expect.arrayContaining(['code', 'payment.cardLast4', 'payment.tokenStatus'])
 		);
 	});
 
@@ -233,7 +235,7 @@ describe('GET /api/reservations — vista pública', () => {
 		// El mock habría devuelto el token y la PII si la consulta fuera un include:
 		// comprobarlo en crudo evita que una proyección rota pase desapercibida.
 		const raw = JSON.stringify(body);
-		for (const secreto of ['tok_real_9f8e7d6c', 'ana.perez@correo.com', '3001234567', '987654321']) {
+		for (const secreto of ['tok_real_9f8e7d6c', 'ana.perez@correo.com', '3001234567', '987654321', 'Ana', 'Pérez']) {
 			expect(raw).not.toContain(secreto);
 		}
 		// Y lo permitido no se perdió por el camino.
@@ -291,6 +293,7 @@ describe('GET /api/reservations/[id] — vista pública', () => {
 		const raw = JSON.stringify(await res.json());
 		expect(raw).not.toContain('tok_real_9f8e7d6c');
 		expect(raw).not.toContain('ana.perez@correo.com');
+		expect(raw).not.toContain('Pérez');
 	});
 
 	it('con sesión de administrador devuelve la fila completa', async () => {
