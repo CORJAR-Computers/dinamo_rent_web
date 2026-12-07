@@ -19,7 +19,7 @@ export const GET: RequestHandler = async ({ params, cookies, getClientAddress })
     const where = { OR: [{ id }, { code: id.toUpperCase() }] };
 
     // Sin sesión esta ruta es una segunda puerta al mismo código
-    // `DIN-AAAA-XXXXXXXX`: se aplica el mismo límite que en /api/reservations para
+    // `DIN-AA-XXXXXX`: se aplica el mismo límite que en /api/reservations para
     // que no sirva para saltarse el freno de enumeración por IP.
     if (!isAdmin) {
       let clientIp = '127.0.0.1';

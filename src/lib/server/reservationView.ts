@@ -56,8 +56,9 @@ export const PUBLIC_RESERVATION_SELECT = {
 } satisfies Prisma.ReservationSelect;
 
 /**
- * Límite de consultas públicas por IP: el código `DIN-AAAA-NNNN` tiene pocas
- * combinaciones, así que se frena la enumeración por fuerza bruta.
+ * Límite de consultas públicas por IP: el código `DIN-AA-XXXXXX` ya tiene
+ * ~1,07·10⁹ combinaciones al año, pero el intento por IP se frena igual para
+ * que no se pueda enumerar a fuerza bruta.
  */
 export const PUBLIC_LOOKUP_RATE_LIMIT = {
   endpointKey: 'public-reservation-lookup',
