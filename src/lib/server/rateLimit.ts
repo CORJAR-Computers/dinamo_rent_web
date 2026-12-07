@@ -8,7 +8,7 @@
  * ... RETURNING`, que es atómico aunque lleguen peticiones simultáneas.
  *
  * Protege endpoints críticos contra:
- * - Enumeración de códigos de reserva (`DIN-AAAA-XXXXXXXX`).
+ * - Enumeración de códigos de reserva (`DIN-AA-XXXXXX`).
  * - Fuerza bruta en el login de administrador.
  * - Card testing / BIN attacks en la creación de sesión de pago.
  */

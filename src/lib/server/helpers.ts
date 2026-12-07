@@ -58,26 +58,28 @@ export function daysBetween(
 const ALFABETO_CODIGO = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
 /**
- * Longitud de la parte aleatoria del código. Ocho caracteres dan 32^8 ≈ 1,1·10¹²
+ * Longitud de la parte aleatoria del código. Seis caracteres dan 32^6 ≈ 1,07·10⁹
  * combinaciones por año (frente a las 9.000 del formato antiguo) y el código
- * completo mide 17. El ancho está confirmado en el ERP: el código se guarda en
- * `VARCHAR(32)` en caracteres (`WEB_RESERVA_PAGO.CODIGO` y
- * `WEB_SYNC_ACK_PENDIENTE.CODIGO`, Firebird UTF8) y el import lo recorta a 32,
- * así que 17 entran con margen. Si esa columna cambiara, este es el único número
- * que hay que tocar.
+ * completo mide 13, exactamente lo mismo que el formato anterior `DIN-2026-4123`.
+ * Así cabe en la columna que el ERP ya usa para el código sin depender de que
+ * sea más ancha: no hay truncamiento posible en la sync. Si el formato tuviera
+ * que crecer, este es el número a tocar (y entonces habría que confirmar el
+ * ancho de `WEB_RESERVA_PAGO.CODIGO` en Firebird).
  */
-const LARGO_CODIGO = 8;
+const LARGO_CODIGO = 6;
 
 /**
- * Genera un código `DIN-2026-7Q4M2XR8`.
+ * Genera un código `DIN-26-7Q4M2X`.
  *
  * El código es la credencial de la vista pública del comprobante, así que el
  * azar tiene que ser criptográfico: `Math.random()` es predecible y el formato
  * anterior solo ofrecía 9.000 combinaciones al año, lo que permitía enumerar
  * reservas ajenas. `randomInt` es uniforme y no depende de la semilla del motor.
+ * El año va con dos dígitos para que el largo total no pase de 13; los códigos
+ * antiguos (`DIN-2026-4123`) se siguen resolviendo por igualdad exacta.
  */
 export function genReservationCode(): string {
-  const year = new Date().getFullYear();
+  const year = String(new Date().getFullYear() % 100).padStart(2, '0');
   let azar = '';
   for (let i = 0; i < LARGO_CODIGO; i++) {
     azar += ALFABETO_CODIGO[randomInt(ALFABETO_CODIGO.length)];
