@@ -2,6 +2,7 @@ import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
 import { verifySyncToken, isUserAdmin } from '#lib/server/adminAuth.js';
 import { OPERATIONAL_STATUSES } from '#lib/server/syncEvents.js';
+import { SIN_FOTOS_EXPEDIENTE } from '#lib/server/pii.js';
 import {
   ENTIDAD_CUSTOMER,
   ENTIDAD_RESERVATION,
@@ -260,6 +261,10 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
       if (entity === ENTIDAD_RESERVATION) {
         const res = await db.reservation.findUnique({
           where: { id: entityId },
+          // El ACK solo lee `id`, `code`, `desktopRef` y `customerId`: sin el
+          // `omit`, la extensión descifraba hasta 6 MB de fotos por reserva
+          // aceptada (tres data URLs de 2 MB) para no usarlas.
+          omit: SIN_FOTOS_EXPEDIENTE,
           include: { customer: true },
         });
 

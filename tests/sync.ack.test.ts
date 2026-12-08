@@ -19,7 +19,8 @@ const state = vi.hoisted(() => ({
 	cliente: null as Obj | null,
 	updates: [] as Obj[],
 	customerUpdates: [] as Obj[],
-	logs: [] as Obj[]
+	logs: [] as Obj[],
+	consultas: [] as Obj[]
 }));
 
 vi.mock('#lib/server/adminAuth.js', () => ({
@@ -31,6 +32,7 @@ vi.mock('#lib/server/db.js', () => ({
 	db: {
 		reservation: {
 			findUnique: async (args: Obj) => {
+				state.consultas.push(args);
 				const where = args.where as Obj;
 				if (!state.reserva || state.reserva.id !== where.id) return null;
 				return state.reserva;
@@ -99,6 +101,7 @@ beforeEach(() => {
 	state.updates = [];
 	state.customerUpdates = [];
 	state.logs = [];
+	state.consultas = [];
 });
 
 describe('POST /api/sync — el ACK confirma el vínculo, no lo reasigna', () => {
@@ -154,6 +157,27 @@ describe('POST /api/sync — el ACK confirma el vínculo, no lo reasigna', () =>
 		expect(state.updates).toHaveLength(1);
 		expect(state.updates[0].data).toMatchObject({ synced: true, desktopRef: 'RES-FB-42' });
 		expect(state.logs[0].data).toMatchObject({ status: 'SYNCED' });
+	});
+
+	it('no descifra el expediente: el ACK omite las tres fotos', async () => {
+		// El ACK solo usa `id`, `code`, `desktopRef` y `customerId`, pero la
+		// consulta traía la fila entera y la extensión descifraba hasta 6 MB de
+		// fotos por reserva aceptada. Prisma no admite `omit` junto a `select`,
+		// así que la comprobación es sobre el `omit` y sobre que no haya `select`.
+		const res = await ack({
+			entity: 'RESERVATION',
+			entityId: 'res_1',
+			desktopRef: 'RES-FB-42'
+		});
+
+		expect(res.status).toBe(200);
+		expect(state.consultas).toHaveLength(1);
+		expect(state.consultas[0]).not.toHaveProperty('select');
+		expect(state.consultas[0].omit).toEqual({
+			docPhotoUrl: true,
+			licensePhotoUrl: true,
+			signatureDataUrl: true
+		});
 	});
 
 	it('rechaza con 400 un desktopCustomerId que no es entero positivo', async () => {
