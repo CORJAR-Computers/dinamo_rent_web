@@ -108,12 +108,21 @@ export const CAMPOS_PII_RESERVA = [
  *
  * El barrido de datos (`/api/admin/pii/cifrar`) lo usa para que el `where` y el
  * `select` salgan de la misma lista: si un campo personal nuevo entra en
- * `CAMPOS_PII_RESERVA` y el `select` no lo trae, la fila se cuenta como
- * pendiente y nunca se llega a cifrar, así que `restantes` no baja de 0 jamás y
- * el bucle del runbook no termina. Derivándolo no hay dos listas que mantener.
+ * `CAMPOS_PII_CLIENTE` o `CAMPOS_PII_RESERVA` y el `select` no lo trae, la fila
+ * se cuenta como pendiente y nunca se llega a cifrar, así que `restantes` no
+ * baja de 0 jamás y el bucle del runbook no termina. Derivándolo no hay dos
+ * listas que mantener.
  */
-export function selectDeCampos(campos: readonly string[]) {
-  return { id: true, ...Object.fromEntries(campos.map((campo) => [campo, true])) };
+export function selectDeCampos<const C extends readonly string[]>(
+  campos: C,
+): { id: true } & { [K in C[number]]: true } {
+  // El tipo se declara exacto a propósito: con `Object.fromEntries` el resultado
+  // sería `Record<string, boolean>` y Prisma resolvería el `select` como la fila
+  // entera (con sus relaciones), no como las columnas pedidas.
+  return {
+    id: true as const,
+    ...Object.fromEntries(campos.map((campo) => [campo, true as const])),
+  } as { id: true } & { [K in C[number]]: true };
 }
 
 /**
@@ -129,8 +138,12 @@ export const CAMPOS_PII_RESERVA_TEXTO = CAMPOS_PII_RESERVA.filter(
  *
  * Viven aquí y no en la ruta porque un `+server.ts` solo puede exportar
  * handlers y `config`: la ruta los importa y los usa tal cual, así que añadir un
- * campo a `CAMPOS_PII_RESERVA` lo mete en el `where` y en el `select` a la vez.
+ * campo a `CAMPOS_PII_CLIENTE` o `CAMPOS_PII_RESERVA` lo mete en el `where` y en
+ * el `select` a la vez. Con una copia a mano, el campo nuevo marcaba la fila
+ * como pendiente pero no se pedía, así que nunca se cifraba y `restantes` no
+ * bajaba de 0: el bucle del runbook no terminaba.
  */
+export const SELECT_PII_CLIENTE = selectDeCampos(CAMPOS_PII_CLIENTE);
 export const SELECT_PII_RESERVA = selectDeCampos(CAMPOS_PII_RESERVA_TEXTO);
 export const SELECT_PII_IMAGENES = selectDeCampos(CAMPOS_IMAGENES_RESERVA);
 
