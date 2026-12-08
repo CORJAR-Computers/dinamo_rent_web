@@ -4,6 +4,7 @@ import {
   CAMPOS_PII_CLIENTE,
   CAMPOS_PII_RESERVA_TEXTO,
   PREFIJO_CIFRADO,
+  SELECT_PII_CLIENTE,
   SELECT_PII_IMAGENES,
   SELECT_PII_RESERVA,
   datosClienteCifrados,
@@ -527,8 +528,21 @@ describe("POST /api/admin/pii/cifrar — select derivado de la lista", () => {
     // campo nuevo quedaba marcado como pendiente y nunca se cifraba, así que
     // `restantes` no bajaba de 0 y el bucle del runbook no terminaba. Comparar
     // con la derivación caza esa copia antes de que llegue al runbook.
+    expect(SELECT_PII_CLIENTE).toEqual(selectDeCampos(CAMPOS_PII_CLIENTE));
     expect(SELECT_PII_RESERVA).toEqual(selectDeCampos(CAMPOS_PII_RESERVA_TEXTO));
     expect(SELECT_PII_IMAGENES).toEqual(selectDeCampos(CAMPOS_IMAGENES_RESERVA));
+
+    // Cada campo de cada lista se pide: si falta uno, su fila se cuenta como
+    // pendiente pero nunca se cifra y `restantes` se queda clavado.
+    for (const campo of CAMPOS_PII_CLIENTE) {
+      expect(SELECT_PII_CLIENTE, campo).toHaveProperty(campo, true);
+    }
+    for (const campo of CAMPOS_PII_RESERVA_TEXTO) {
+      expect(SELECT_PII_RESERVA, campo).toHaveProperty(campo, true);
+    }
+    for (const campo of CAMPOS_IMAGENES_RESERVA) {
+      expect(SELECT_PII_IMAGENES, campo).toHaveProperty(campo, true);
+    }
 
     // La derivación no tiene lista blanca: un campo que todavía no existe entra
     // solo, que es lo que hacía falta.

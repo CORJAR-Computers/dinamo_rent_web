@@ -7,6 +7,7 @@ import {
   CAMPOS_PII_CLIENTE,
   CAMPOS_PII_RESERVA_TEXTO,
   PREFIJO_CIFRADO,
+  SELECT_PII_CLIENTE,
   SELECT_PII_IMAGENES,
   SELECT_PII_RESERVA,
   datosClienteCifrados,
@@ -51,20 +52,6 @@ function leerLote(raw: string | null): number {
   if (!Number.isInteger(valor) || valor < 1) return LOTE_POR_DEFECTO;
   return Math.min(valor, LOTE_MAXIMO);
 }
-
-const CAMPOS_CLIENTE = {
-  id: true,
-  docNumber: true,
-  names: true,
-  lastnames: true,
-  fullName: true,
-  email: true,
-  phone: true,
-  phone2: true,
-  address: true,
-  license: true,
-  licenseExp: true,
-} as const;
 
 /**
  * Condición de "columna todavía en claro": tiene texto y no es ciphertext.
@@ -187,21 +174,21 @@ export const POST: RequestHandler = async ({ url, cookies }) => {
     ] = await Promise.all([
         dbSinPii.customer.findMany({
           where: PENDIENTE_CLIENTE,
-          select: CAMPOS_CLIENTE,
+          select: SELECT_PII_CLIENTE,
           orderBy: { createdAt: "asc" },
           take: lote,
         }),
         dbSinPii.customer.count({ where: PENDIENTE_CLIENTE }),
         dbSinPii.reservation.findMany({
           where: PENDIENTE_RESERVA,
-          select: SELECT_PII_RESERVA as Prisma.ReservationSelect,
+          select: SELECT_PII_RESERVA,
           orderBy: { createdAt: "asc" },
           take: lote,
         }),
         dbSinPii.reservation.count({ where: PENDIENTE_RESERVA }),
         dbSinPii.reservation.findMany({
           where: PENDIENTE_IMAGENES,
-          select: SELECT_PII_IMAGENES as Prisma.ReservationSelect,
+          select: SELECT_PII_IMAGENES,
           orderBy: { createdAt: "asc" },
           take: Math.min(lote, LOTE_IMAGENES),
         }),
