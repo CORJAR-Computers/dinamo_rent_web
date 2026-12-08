@@ -59,7 +59,7 @@ Variables del corte en Vercel · entorno production
 
   OK    DATABASE_URL           conexión de la app (con pool)
   …
-  10/10 requeridas presentes · 2/3 recomendadas presentes
+  11/11 requeridas presentes · 1/2 recomendadas presentes
 
 [aviso] Recomendadas sin definir: P2P_PAYMENT_METHODS
 
