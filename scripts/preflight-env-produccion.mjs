@@ -32,6 +32,7 @@ const REQUERIDAS = [
   ['PII_KEY', 'cifrado de documentos y correos'],
   ['ADMIN_PASSWORD', 'entrada al panel de administración'],
   ['ADMIN_SECRET', 'firma de la sesión de administrador'],
+  ['CRON_SECRET', 'bearer de las tres tareas programadas (fail closed)'],
   ['P2P_ENV', 'entorno de PlacetoPay (sandbox o producción)'],
   ['P2P_LOGIN', 'login del comercio en PlacetoPay'],
   ['P2P_TRAN_KEY', 'llave de transacción de PlacetoPay'],
@@ -41,7 +42,6 @@ const REQUERIDAS = [
 
 /** Útiles pero no bloqueantes: si faltan, se avisa y se sigue. */
 const RECOMENDADAS = [
-  ['CRON_SECRET', 'protege las rutas de cron'],
   ['DESKTOP_SYNC_TOKEN', 'token del sync de escritorio'],
   ['P2P_PAYMENT_METHODS', 'métodos de pago ofrecidos (tiene valor por defecto)']
 ];

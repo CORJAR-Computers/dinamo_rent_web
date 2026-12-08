@@ -359,7 +359,7 @@ FROM reservations;
    `curl -sS -o /dev/null -D - https://www.dinamorentacar.co/api/vehicles/<id>/imagen` → **200** con
    `ETag` y `Cache-Control: … immutable`, y **304** al repetir con `If-None-Match`.
 7. **Preflight de variables**: `node scripts/preflight-env-produccion.mjs`, después de cambiar
-   `DATABASE_URL`/`DIRECT_URL`. Confirma por nombre que las diez requeridas siguen presentes —nunca
+   `DATABASE_URL`/`DIRECT_URL`. Confirma por nombre que las once requeridas siguen presentes —nunca
    imprime valores— y sale con **1** si falta alguna.
 8. **Y sólo entonces**, el inventario de §7 y la secuencia de T0 (§4). El respaldo de §4.1 tiene que
    ser una rama de **esa** base, no de la anterior.
@@ -446,8 +446,9 @@ mostrador.
 - [ ] Ensayo completo del corte sin credenciales de producción ([`SIMULACRO_T0.md`](SIMULACRO_T0.md)):
       los dos preflights, el webhook de sandbox y la lectura de migraciones, sin un paso fuera de guion.
 - [ ] `node scripts/preflight-env-produccion.mjs` sin ninguna requerida ausente: comprueba por nombre
-      las diez variables del corte en Production —`DATABASE_URL`, `DIRECT_URL`, `PII_KEY`,
-      `ADMIN_PASSWORD`, `ADMIN_SECRET` y las cinco de PlacetoPay—, no lee ni imprime valores y sale
+      las once variables del corte en Production —`DATABASE_URL`, `DIRECT_URL`, `PII_KEY`,
+      `ADMIN_PASSWORD`, `ADMIN_SECRET`, `CRON_SECRET` y las cinco de PlacetoPay—, no lee ni imprime
+      valores y sale
       con **1** si falta alguna.
 - [ ] Dominio y accesos listos (§0.1): DNS de `dinamorentacar.co` resolviendo a Vercel (**hecho** el 28-nov-2026), URL de
       notificación `https://www.dinamorentacar.co/api/webhooks/placetopay` registrada en la cuenta de
@@ -497,7 +498,7 @@ mostrador.
 7. **Re-tokenizar A** y avisar a la oficina de B.
 8. **Cierre**:
    - `node scripts/preflight-env-produccion.mjs` otra vez, ya con el corte hecho: sobrescribir las tres
-     de PlacetoPay con `--force` tiene que dejar las diez por nombre, y esa salida va al handoff.
+     de PlacetoPay con `--force` tiene que dejar las once por nombre, y esa salida va al handoff.
    - Verificar que `CRON_SECRET` esté configurado (la sonda ya exige bearer y `?test=true` solo existe
      fuera de producción, §1.8).
    - Registrar en el handoff el SHA desplegado, la hora de T0, la salida del preflight del humo

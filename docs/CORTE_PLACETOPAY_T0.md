@@ -58,7 +58,7 @@ https://www.dinamorentacar.co/api/webhooks/placetopay
       marca que separa un token de sandbox de uno de producción, porque `payments` no guarda el entorno.
       La ventana de restauración y el procedimiento están en §2.1.
 - [ ] Ventana acordada, sin despliegues de código en las 24 h previas, y guion del mostrador listo.
-- [ ] `node scripts/preflight-env-produccion.mjs` sin requeridas ausentes: las diez variables del corte
+- [ ] `node scripts/preflight-env-produccion.mjs` sin requeridas ausentes: las once variables del corte
       por nombre (`DATABASE_URL`, `DIRECT_URL`, `PII_KEY`, `ADMIN_PASSWORD`, `ADMIN_SECRET`, `P2P_ENV`,
       `P2P_LOGIN`, `P2P_TRAN_KEY`, `P2P_RETURN_URL`, `P2P_NOTIFICATION_URL`), sin leer valores. Es la
       comprobación que sustituye a revisar el panel a ojo; avisa aparte de las recomendadas
