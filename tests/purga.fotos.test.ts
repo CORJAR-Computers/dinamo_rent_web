@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DIAS_RETENCION_FOTOS,
   corteDeRetencion,
@@ -61,7 +61,7 @@ type Respuesta = {
   purgadas: number;
   restantes: number;
   completada: boolean;
-  codigos: string[];
+  muestra: string[];
 };
 
 let ordinal = 0;
@@ -114,6 +114,10 @@ beforeEach(() => {
   ordinal = 0;
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("GET /api/cron/purgar-fotos — limite de la funcion", () => {
   it("declara un maxDuration holgado sobre el presupuesto interno de 25 s", () => {
     // El bucle corta a los 25 s, pero una pasada que empiece en ese filo todavía
@@ -154,7 +158,7 @@ describe("GET /api/cron/purgar-fotos — autorización", () => {
 });
 
 describe("GET /api/cron/purgar-fotos — simulación", () => {
-  it("cuenta y lista códigos sin escribir nada", async () => {
+  it("cuenta y deja una muestra de códigos sin escribir nada", async () => {
     store.reservations.push(reserva({ ...FOTOS }));
 
     const { status, body } = await correr("?dryRun=true");
@@ -175,7 +179,7 @@ describe("GET /api/cron/purgar-fotos — simulación", () => {
     // Sin escribir, lo pendiente sigue pendiente: es lo que anuncia la simulación.
     expect(body.restantes).toBe(1);
     expect(body.completada).toBe(false);
-    expect(body.codigos).toEqual(["DIN-2026-00001"]);
+    expect(body.muestra).toEqual(["DIN-2026-00001"]);
 
     expect(escrituras.reservation).toBe(0);
     expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
@@ -225,7 +229,7 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     const { body } = await correr();
 
     expect(body.purgadas).toBe(1);
-    expect(body.codigos).toEqual(["DIN-VIEJA"]);
+    expect(body.muestra).toEqual(["DIN-VIEJA"]);
     expect(sinFotos(store.reservations[0])).toBe(true);
     expect(store.reservations[1].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
     expect(store.reservations[1].signatureDataUrl).toBe(
@@ -348,6 +352,37 @@ describe("GET /api/cron/purgar-fotos — idempotencia y lotes", () => {
     expect(escrituras.reservation).toBe(3);
   });
 
+  it("corta por presupuesto de reloj y deja la cola para la corrida siguiente", async () => {
+    // Cinco filas, lote de una: sin el tope de reloj serían cinco pasadas.
+    for (let i = 0; i < 5; i += 1) {
+      store.reservations.push(reserva({ ...FOTOS, returnDate: hace(200 + i) }));
+    }
+
+    // Reloj falso: cada lectura avanza 10 s, así que el presupuesto de 25 s se
+    // agota a mitad del bucle. Se mira antes de cada pasada y después, de modo
+    // que la corrida termina y responde con lo que quedó pendiente.
+    let lecturas = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => {
+      lecturas += 1;
+      return lecturas * 10_000;
+    });
+
+    const { status, body } = await correr("?lote=1");
+
+    expect(status).toBe(200);
+    expect(body.ok).toBe(true);
+    // Límite en la lectura 1 (10 s + 25 s = 35 s): la pasada 1 termina en los
+    // 20 s, la 2 en los 40 s y ahí se corta.
+    expect(body.pasadas).toBe(2);
+    expect(body.purgadas).toBe(2);
+    expect(body.procesadas).toBe(2);
+    expect(body.pendientesIniciales).toBe(5);
+    // Lo que no cupo se queda para mañana y se anuncia en la respuesta.
+    expect(body.restantes).toBe(3);
+    expect(body.completada).toBe(false);
+    expect(store.reservations.filter((fila) => sinFotos(fila))).toHaveLength(2);
+  });
+
   it("lee como mucho el lote pedido, en orden de devolución más antigua", async () => {
     store.reservations.push(
       reserva({ ...FOTOS, returnDate: hace(200) }),
@@ -362,6 +397,22 @@ describe("GET /api/cron/purgar-fotos — idempotencia y lotes", () => {
     expect(body.pendientesIniciales).toBe(3);
     expect(body.restantes).toBe(3);
     // Las dos más antiguas primero: DIN-2026-00002 (400) y …00003 (300).
-    expect(body.codigos).toEqual(["DIN-2026-00002", "DIN-2026-00003"]);
+    expect(body.muestra).toEqual(["DIN-2026-00002", "DIN-2026-00003"]);
+  });
+
+  it("no devuelve la lista entera de códigos, solo una muestra corta", async () => {
+    // El código es la credencial pública del comprobante: la respuesta es para
+    // diagnosticar, no para repartir llaves.
+    for (let i = 0; i < 12; i += 1) {
+      store.reservations.push(reserva({ ...FOTOS, returnDate: hace(200 + i) }));
+    }
+
+    const { body } = await correr("?lote=4");
+
+    expect(body.purgadas).toBe(12);
+    expect(body.pendientesIniciales).toBe(12);
+    expect(body.muestra).toHaveLength(5);
+    // Y no queda un campo con el listado completo.
+    expect(body).not.toHaveProperty("codigos");
   });
 });

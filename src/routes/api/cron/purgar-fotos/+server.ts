@@ -21,6 +21,12 @@ const MAX_PASADAS = 100;
  * resto al día siguiente, en lugar de terminar en un 504 sin respuesta.
  */
 const PRESUPUESTO_MS = 25_000;
+/**
+ * Códigos de muestra en la respuesta. El código es la credencial pública del
+ * comprobante: devolver la lista entera (hasta 10.000, uno por fila purgada) es
+ * repartir llaves. Para diagnosticar bastan unos pocos junto a los contadores.
+ */
+const MAX_MUESTRA = 5;
 
 /**
  * Límite de la invocación, por encima del presupuesto de reloj.
@@ -70,9 +76,16 @@ export const GET: RequestHandler = async ({ request, url }) => {
     let procesadas = 0;
     let purgadas = 0;
     let restantes = 0;
-    const codigos: string[] = [];
+    const muestra: string[] = [];
 
     while (pasadas < MAX_PASADAS) {
+      // El reloj se mira también antes de empezar la pasada, no solo al
+      // terminarla: si la anterior ya agotó el presupuesto (un lote grande y
+      // lento, una base con carga), lanzar otra solo alarga la corrida hacia el
+      // 504 y deja el JSON sin devolver. La primera pasada siempre entra, porque
+      // el límite se acaba de calcular.
+      if (pasadas > 0 && Date.now() > limite) break;
+
       const paso = await purgarFotosLote(dbSinPii, {
         corte,
         lote,
@@ -83,7 +96,9 @@ export const GET: RequestHandler = async ({ request, url }) => {
       pasadas += 1;
       procesadas += paso.procesadas;
       purgadas += paso.purgadas;
-      codigos.push(...paso.codigos);
+      if (muestra.length < MAX_MUESTRA) {
+        muestra.push(...paso.codigos.slice(0, MAX_MUESTRA - muestra.length));
+      }
       restantes = paso.restantes;
 
       // En simulación basta una pasada: no se escribe nada y `restantes` ya
@@ -111,7 +126,8 @@ export const GET: RequestHandler = async ({ request, url }) => {
       purgadas,
       restantes,
       completada: restantes === 0,
-      codigos,
+      /** Muestra, no listado: ver `MAX_MUESTRA`. */
+      muestra,
     });
   } catch (err) {
     console.error("[Cronjob Purga Fotos Error]:", err);
