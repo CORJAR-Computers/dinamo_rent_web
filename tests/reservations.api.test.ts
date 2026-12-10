@@ -251,6 +251,24 @@ describe('GET /api/reservations — vista pública', () => {
 		});
 	});
 
+	it('resuelve los códigos antiguos de 13 caracteres por igualdad exacta', async () => {
+		// Formato anterior (`DIN-AAAA-NNNN`): no hay migración. La consulta sigue
+		// siendo igualdad del código en mayúsculas, así que el formato nuevo no
+		// invalida las reservas viejas y el viejo no se cuela por prefijo.
+		const viejo = await listReservations(request('/api/reservations', '?code=din-2026-0842'));
+
+		expect(viejo.status).toBe(200);
+		const whereViejo = lastQuery().where as { code: string };
+		expect(whereViejo).toEqual({ code: 'DIN-2026-0842' });
+		expect(whereViejo.code).toHaveLength(13);
+
+		// El formato nuevo se resuelve igual, sin tocar la consulta.
+		await listReservations(request('/api/reservations', '?code=din-2026-7q4m2xr8'));
+		const whereNuevo = lastQuery().where as { code: string };
+		expect(whereNuevo).toEqual({ code: 'DIN-2026-7Q4M2XR8' });
+		expect(whereNuevo.code).toHaveLength(17);
+	});
+
 	it('busca por referencia de pago sin exponer el resto de la fila', async () => {
 		const res = await listReservations(request('/api/reservations', '?requestId=987654321'));
 

@@ -4,6 +4,7 @@
 import { randomInt } from 'node:crypto';
 import type { InsurancePlan } from '#generated/client.js';
 import { calcRentalDays, rentalWindow } from '#lib/utils/rentalDays.js';
+import { ALFABETO_CODIGO, LARGO_CODIGO } from '#lib/utils/reservationCode.js';
 
 export function formatCOP(value: number): string {
   return new Intl.NumberFormat('es-CO', {
@@ -51,22 +52,12 @@ export function daysBetween(
   return calcRentalDays(toDate(s), pickupTime, toDate(e), returnTime);
 }
 
-/**
- * Alfabeto de los códigos: base32 de Crockford sin `I`, `L`, `O` ni `U`, que son
- * los que se confunden al dictar por teléfono o al copiar a mano.
- */
-const ALFABETO_CODIGO = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-
-/**
- * Longitud de la parte aleatoria del código. Ocho caracteres dan 32^8 ≈ 1,1·10¹²
- * combinaciones por año (frente a las 9.000 del formato antiguo) y el código
- * completo mide 17. El ancho está confirmado en el ERP: el código se guarda en
- * `VARCHAR(32)` en caracteres (`WEB_RESERVA_PAGO.CODIGO` y
- * `WEB_SYNC_ACK_PENDIENTE.CODIGO`, Firebird UTF8) y el import lo recorta a 32,
- * así que 17 entran con margen. Si esa columna cambiara, este es el único número
- * que hay que tocar.
- */
-const LARGO_CODIGO = 8;
+// El alfabeto y la longitud se comparten con el formulario (`bookingStore`),
+// que enseña un código provisional con el mismo formato. El ancho del código
+// está confirmado en el ERP: se guarda en `VARCHAR(32)` en caracteres
+// (`WEB_RESERVA_PAGO.CODIGO` y `WEB_SYNC_ACK_PENDIENTE.CODIGO`, Firebird UTF8)
+// y el import lo recorta a 32, así que los 17 entran con margen. Si esa columna
+// cambiara, `LARGO_CODIGO` es el único número que hay que tocar.
 
 /**
  * Genera un código `DIN-2026-7Q4M2XR8`.
