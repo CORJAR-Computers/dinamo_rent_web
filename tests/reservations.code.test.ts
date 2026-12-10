@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { genReservationCode } from '../src/lib/server/helpers.js';
+import { codigoReservaProvisional } from '../src/lib/utils/reservationCode.js';
 
 /**
  * El código `DIN-AAAA-XXXXXXXX` es la credencial de la vista pública del
@@ -29,14 +30,33 @@ describe('genReservationCode', () => {
     expect(code).toHaveLength(17);
   });
 
-  it('no repite ningún código en una tanda corta', () => {
+  it('no usa las letras que se confunden al dictar', () => {
+    for (let i = 0; i < 500; i++) {
+      const sufijo = genReservationCode().slice(-8);
+
+      expect(sufijo).not.toMatch(/[ILOU]/);
+    }
+  });
+
+  it('no repite ningún código en una tanda grande', () => {
     const vistos = new Set(
-      Array.from({ length: 500 }, () => genReservationCode())
+      Array.from({ length: 2000 }, () => genReservationCode())
     );
 
-    // 32^8 ≈ 1,1·10¹² combinaciones por año: una colisión en 500 sería un fallo
-    // del azar, no mala suerte.
-    expect(vistos.size).toBe(500);
+    // 32^8 ≈ 1,1·10¹² combinaciones por año: una colisión en 2.000 sería un
+    // fallo del azar, no mala suerte.
+    expect(vistos.size).toBe(2000);
+  });
+
+  it('el código provisional del formulario usa el mismo formato', () => {
+    // El servidor lo reemplaza al crear la reserva, pero el cliente no debe
+    // enseñar el formato retirado de 4 dígitos mientras llena el formulario.
+    for (let i = 0; i < 200; i++) {
+      const provisional = codigoReservaProvisional();
+
+      expect(provisional).toMatch(FORMATO);
+      expect(provisional).toHaveLength(17);
+    }
   });
 
   it('no usa Math.random: el azar tiene que ser criptográfico', () => {

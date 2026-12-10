@@ -2,6 +2,7 @@ import type { Vehicle } from '#lib/data/fleet.js';
 import { PICKUP_LOCATIONS } from '#lib/data/fleet.js';
 import { calcTaxes } from '#lib/utils/taxes.js';
 import { calcRentalDays } from '#lib/utils/rentalDays.js';
+import { codigoReservaProvisional } from '#lib/utils/reservationCode.js';
 import { SvelteDate } from 'svelte/reactivity';
 
 export interface DriverData {
@@ -209,9 +210,9 @@ class BookingStore {
     }
 
     generateReservationId() {
-        const random = Math.floor(1000 + Math.random() * 9000);
-        const year = new Date().getFullYear();
-        this.reservationId = `DIN-${year}-${random}`;
+        // Mismo formato que el servidor (`DIN-AAAA-XXXXXXXX`) mientras el cliente
+        // llena el formulario; al crear la reserva se reemplaza por el código real.
+        this.reservationId = codigoReservaProvisional();
     }
 
     closeModal() {
