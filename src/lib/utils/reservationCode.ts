@@ -28,10 +28,10 @@ export const LARGO_CODIGO = 8;
  * 256 es múltiplo de 32, así que el módulo reparte los 256 valores del byte por
  * igual entre las 32 letras.
  */
-export function codigoReservaProvisional(year = new Date().getFullYear()): string {
+export function codigoReservaProvisional(): string {
   const bytes = new Uint8Array(LARGO_CODIGO);
   globalThis.crypto.getRandomValues(bytes);
   let azar = '';
   for (const byte of bytes) azar += ALFABETO_CODIGO[byte % ALFABETO_CODIGO.length];
-  return `DIN-${year}-${azar}`;
+  return `DIN-${new Date().getFullYear()}-${azar}`;
 }
