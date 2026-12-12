@@ -4,19 +4,16 @@ import type { PrismaClient } from "#generated/client.js";
  * Purga por antigüedad de las fotos del expediente
  * (`docPhotoUrl`, `licensePhotoUrl`, `signatureDataUrl`).
  *
- * Retención: 90 días desde la fecha de devolución prevista (`returnDate`). Las
- * fotos son datos personales sensibles (cédula, licencia, firma) y no hacen
- * falta para la contabilidad ni para el feed del ERP una vez cerrada la
- * reserva, así que se ponen a `NULL` y se dejan intactos el resto de campos
- * personales y el propio registro.
+ * Retención: 90 días desde la devolución. Las fotos son datos personales
+ * sensibles (cédula, licencia, firma) y no hacen falta para la contabilidad ni
+ * para el feed del ERP una vez cerrada la reserva, así que se ponen a `NULL` y
+ * se dejan intactos el resto de campos personales y el propio registro.
  *
- * `returnedAt` (la devolución real que reporta el ERP) no existe en este
- * árbol: vive en `feat/sync-devolucion-real-v2` y traerlo aquí obligaría a
- * tocar el contrato de sync. Por eso el corte se calcula solo con
- * `returnDate`. La contrapartida está documentada en `docs/PLAN_FOTOS_R2.md`:
- * una devolución muy tardía podría purgarse antes de 90 días desde su
- * devolución real; para el mostrador actual (devoluciones en fecha) el corte
- * por `returnDate` es equivalente.
+ * El reloj de la retención es `returnedAt` (la devolución real que reporta el
+ * ERP en `POST /api/sync`) cuando existe, y `returnDate` (la devolución
+ * prevista) cuando es nulo. Así una reserva devuelta tarde no se purga antes de
+ * 90 días desde su devolución real, y una reserva sin devolución reportada
+ * (o cancelada) sigue purgándose por su fecha pactada.
  *
  * La purga usa `dbSinPii`: no hay nada que descifrar, solo escribir `NULL`.
  */
@@ -33,7 +30,15 @@ export function corteDeRetencion(ahora: Date = new Date()): Date {
 }
 
 /**
- * Reservas con alguna foto y devolución prevista anterior al corte.
+ * Reservas con alguna foto y devolución anterior al corte.
+ *
+ * El reloj es `COALESCE(returnedAt, returnDate)`: se purga si la devolución
+ * real superó el corte, o si no hay devolución real y la prevista lo superó.
+ * El `OR` interno lo expresa sin inventar una columna calculada, y en SQL una
+ * condición sobre `NULL` no casa, así que cada rama se decide sola:
+ *  - `returnedAt <= corte` nunca casa con `returnedAt` nulo;
+ *  - `returnedAt = NULL AND returnDate <= corte` solo aplica a las filas sin
+ *    devolución reportada.
  *
  * `not: ""` excluye a la vez `NULL` y la cadena vacía: en SQL `col <> ''` no
  * casa con `NULL`, y una cadena vacía no es una imagen. Así una fila a medio
@@ -42,11 +47,20 @@ export function corteDeRetencion(ahora: Date = new Date()): Date {
  */
 export function wherePurgable(corte: Date) {
   return {
-    returnDate: { lte: corte },
-    OR: [
-      { docPhotoUrl: { not: "" } },
-      { licensePhotoUrl: { not: "" } },
-      { signatureDataUrl: { not: "" } },
+    AND: [
+      {
+        OR: [
+          { returnedAt: { lte: corte } },
+          { returnedAt: null, returnDate: { lte: corte } },
+        ],
+      },
+      {
+        OR: [
+          { docPhotoUrl: { not: "" } },
+          { licensePhotoUrl: { not: "" } },
+          { signatureDataUrl: { not: "" } },
+        ],
+      },
     ],
   };
 }
@@ -88,9 +102,10 @@ export type ResultadoPurgaLote = {
  * escritura.
  *
  * Es idempotente: el `where` del `updateMany` repite la condición de foto no
- * vacía y antigüedad, así que una fila ya purgada no vuelve a contarse ni a
- * escribirse. El orden por `returnDate` + `id` hace que, al cortar por lote, el
- * diferido sea siempre el mismo y no se quede una fila atrás por azar.
+ * vacía y de reloj, así que una fila ya purgada no vuelve a contarse ni a
+ * escribirse. El orden por `returnDate` + `id` es un desempate estable, no una
+ * nota exacta del reloj: al cortar por lote el diferido es siempre el mismo y
+ * no se queda una fila atrás por azar. La inclusión la decide `wherePurgable`.
  */
 export async function purgarFotosLote(
   prisma: ClientePurga,

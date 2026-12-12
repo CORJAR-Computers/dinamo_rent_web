@@ -16,8 +16,9 @@ import { crearPrismaFalso, type Fila } from "./helpers/fakePrisma.js";
  * Las reservas de prueba llevan las fotos en claro. Da igual: la purga usa
  * `dbSinPii` y no descifra nada, solo escribe `NULL`.
  *
- * La retención se cuenta desde `returnDate` (devolución prevista): este árbol
- * no tiene `returnedAt`, y añadirlo al sync cambiaría el contrato del ERP.
+ * La retención se cuenta desde la devolución real (`returnedAt`) cuando existe
+ * y desde la prevista (`returnDate`) cuando es nula: `COALESCE(returnedAt,
+ * returnDate)`. Los dos caminos están cubiertos abajo.
  */
 
 const { crudo, store, escrituras, limpiar } = crearPrismaFalso();
@@ -77,6 +78,7 @@ function reserva(extra: Fila): Fila {
     customerLastname: "Pérez",
     customerIdNumber: "1020304050",
     returnDate: hace(200),
+    returnedAt: null,
     docPhotoUrl: null,
     licensePhotoUrl: null,
     signatureDataUrl: null,
@@ -217,6 +219,50 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(fila.customerLastname).toBe("Pérez");
     expect(fila.customerIdNumber).toBe("1020304050");
     expect(fila.status).toBe("FINALIZADA");
+  });
+
+  it("usa la devolución real cuando existe, aunque la prevista sea reciente", async () => {
+    // Devuelta hace 120 días: fuera de retención. La fecha pactada era de hace
+    // 10 días, así que un corte solo por `returnDate` la dejaría pasar.
+    store.reservations.push(
+      reserva({ ...FOTOS, code: "DIN-TARDE", returnDate: hace(10), returnedAt: hace(120) }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.pendientesIniciales).toBe(1);
+    expect(body.purgadas).toBe(1);
+    expect(body.muestra).toEqual(["DIN-TARDE"]);
+    expect(sinFotos(store.reservations[0])).toBe(true);
+  });
+
+  it("la devolución real reciente protege aunque la prevista sea vieja", async () => {
+    // Pactada hace 200 días, devuelta hace 10: aún dentro de los 90 días desde
+    // la devolución real, así que no se toca.
+    store.reservations.push(
+      reserva({ ...FOTOS, code: "DIN-DEVUELTA", returnDate: hace(200), returnedAt: hace(10) }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.pendientesIniciales).toBe(0);
+    expect(body.purgadas).toBe(0);
+    expect(escrituras.reservation).toBe(0);
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+  });
+
+  it("cae a la fecha pactada cuando no hay devolución real", async () => {
+    // `returnedAt` nulo: manda `returnDate`, como antes de existir la devolución
+    // real. Es el caso de las canceladas y de las que nunca volvieron.
+    store.reservations.push(
+      reserva({ ...FOTOS, code: "DIN-SIN-DEVOLUCION", returnDate: hace(120), returnedAt: null }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.purgadas).toBe(1);
+    expect(body.muestra).toEqual(["DIN-SIN-DEVOLUCION"]);
+    expect(sinFotos(store.reservations[0])).toBe(true);
   });
 
   it("respeta el borde de los 90 días", async () => {

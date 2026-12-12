@@ -304,9 +304,9 @@ imágenes del backfill (Fase 2) y `tests/pii.backfill.test.ts` se queda con el b
 
 ### Fase 6 — Purga de 90 días sobre R2
 
-La purga vive en la rama `feat/purga-fotos-expediente`, que además trae la migración de `returnedAt`
-(`prisma/migrations/20261206120000_reservation_returned_at`). No cabe dentro de PR 1, que es
-autónomo sin `returnedAt`. Hoy `purgarFotosLote` en
+La purga ya está en `main` junto con `returnedAt`
+(`prisma/migrations/20261206120000_reservation_returned_at`), y su corte ya usa
+`COALESCE(returnedAt, returnDate)`. Hoy `purgarFotosLote` en
 `feat/purga-fotos-expediente:src/lib/server/purgaFotos.ts:117`:
 
 - Leer las referencias del lote, `borrarFotos` y **solo si R2 confirma el borrado** poner las columnas
@@ -390,9 +390,9 @@ desde el panel sin abrir una sesión de base.
 
 ## 7. Purga de 90 días
 
-La regla no cambia: se borran las tres fotos **90 días después de la devolución** (`returnDate` en
-este árbol; la rama de purga usa `returnedAt` cuando existe), en cualquier estado, también
-`CANCELADA` (`src/lib/server/purgaFotos.ts`).
+La regla no cambia: se borran las tres fotos **90 días después de la devolución**, en cualquier estado,
+también `CANCELADA` (`src/lib/server/purgaFotos.ts`). El reloj es `COALESCE(returnedAt, returnDate)`:
+la devolución real que reporta el ERP cuando existe y la fecha pactada cuando es nula.
 
 Lo que cambia es el orden: primero se borran los objetos en R2 y después se anulan las columnas. Si el
 borrado falla, la fila se queda como está y se reintenta. El script
@@ -487,15 +487,17 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
   máximo) y con presupuesto de 25 s; lo que no cabe se retoma en la corrida siguiente. Corre **una vez
   cada 24 h** (06:00 UTC), la misma cadencia que Evertec exige para la sonda P2P, así que la retención
   efectiva es de 90 a 91 días: la fila se purga en la primera ejecución posterior al corte. Cubierta por
-  `tests/purga.fotos.test.ts` (17 tests: borde, idempotencia, firma sin cédula, recientes, lotes).
+  `tests/purga.fotos.test.ts` (20 tests: borde, devolución real y fecha pactada, idempotencia, firma
+  sin cédula, recientes, lotes).
 - **Respuesta del cron:** contadores (`pendientesIniciales`, `procesadas`, `purgadas`, `restantes`,
   `pasadas`, `completada`) y `muestra` con **hasta 5 códigos**. No devuelve la lista completa: el código
   de reserva es la credencial pública del comprobante y una corrida de 10.000 filas repartiría 10.000
   llaves en el JSON. Para diagnosticar bastan los contadores y unos pocos códigos.
-- **Corte:** este árbol no tiene `returnedAt`; el corte usa solo `returnDate` (devolución prevista).
-  Añadir `returnedAt` al sync cambiaría el contrato del ERP, que es lo que esta decisión evita. Una
-  devolución muy tardía podría purgarse antes de 90 días desde la devolución real; para el mostrador
-  actual (devoluciones en fecha) el corte es equivalente.
+- **Corte:** `returnedAt` (la devolución real que reporta el ERP en `POST /api/sync`) cuando existe, y
+  `returnDate` (la devolución prevista) cuando es nulo. Es `COALESCE(returnedAt, returnDate)` en
+  `wherePurgable` (`src/lib/server/purgaFotos.ts`): una devolución tardía cuenta desde su devolución
+  real y una reserva sin devolución reportada o cancelada, desde su fecha pactada. El contrato del
+  ERP no cambia: la purga solo escribe `NULL` en columnas que el feed ya pide.
 - **Medición del expediente:** `tests/pii.fotos.cifrado.test.ts` mide una reserva con las tres fotos a
   2 MB: 6,00 MB en claro → 8,00 MB cifrados (+33,3 %), ~23 ms de cifrado y ~69 ms de ida y vuelta del
   feed en la máquina de test. No se ha probado contra el despliegue.
