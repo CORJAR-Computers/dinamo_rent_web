@@ -88,9 +88,10 @@ jobs:
               ;;
           esac
 
-          # --rebase conserva los commits convencionales sueltos y el historial
-          # lineal, que es lo que se hacía a mano con fast-forward; requiere que el
-          # repo mantenga activo "Allow rebase merging".
+          # --squash deja un solo commit en main con el título del PR (formato
+          # convencional) y el número del PR en el asunto; es el método que se usa
+          # a mano en el resto de PRs. Requiere que el repo mantenga activo
+          # "Allow squash merging".
           # --match-head-commit evita colar un push que llegó después del check.
           #
           # GitHub puede tardar unos segundos en recalcular la mergeabilidad
@@ -99,7 +100,7 @@ jobs:
           # otro error.
           merged=no
           for attempt in 1 2 3 4 5 6; do
-            if out=$(gh pr merge "$number" --rebase --match-head-commit "$head" 2>&1); then
+            if out=$(gh pr merge "$number" --squash --match-head-commit "$head" 2>&1); then
               echo "$out"
               merged=si
               break
