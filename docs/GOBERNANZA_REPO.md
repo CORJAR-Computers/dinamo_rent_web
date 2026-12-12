@@ -52,7 +52,7 @@ Si el run no trae PR asociado, sale sin hacer nada (no busca un PR por SHA: podr
 
 ### Cómo mergea
 
-- `gh pr merge --rebase --match-head-commit <head>`: **rebase merge**, historial lineal y los commits convencionales intactos (requiere que el repo mantenga "Allow rebase merging" activo). Nada de squash ni merge commits.
+- `gh pr merge --squash --match-head-commit <head>`: **squash merge**, un solo commit en `main` con el título del PR (formato convencional) y el número del PR (requiere que el repo mantenga "Allow squash merging" activo). Es el mismo método que se usa a mano en los demás PRs.
 - `--match-head-commit` impide colar un push que llegó después del check.
 - El merge lo hace `app/github-actions` con el `GITHUB_TOKEN`: no depende de OAuth Apps ni de aprobaciones de la organización.
 - La protección de rama sigue mandando: si el check requerido no está verde sobre ese head, GitHub rechaza el merge aunque el token tenga `contents: write`.
@@ -86,7 +86,7 @@ Poner `no-automerge` en un PR lo deja **abierto aunque el CI esté verde**; sirv
 | --- | --- |
 | Protección de `main` | Impide el merge si el check requerido no está verde, aunque sea admin o el propio bot. Es la última palabra. |
 | `check.yml` | Es quien decide "verde o rojo". Corre sobre el PR con permisos de lectura; no mergea nada. |
-| `automerge.yml` | Mergea el PR en verde por rebase, desde `main`, sin tocar el código del PR, y luego relanza el check sobre `main`. |
+| `automerge.yml` | Mergea el PR en verde por squash, desde `main`, sin tocar el código del PR, y luego relanza el check sobre `main`. |
 | Etiqueta `no-automerge` | Bloquea el merge automático de ese PR concreto. |
 | Pre-commit local (`scripts/githooks/pre-commit`) | Corre la guardia de contacto antes de dejar commitear, para no enterarse del fallo recién en el CI. |
 
@@ -97,9 +97,9 @@ Poner `no-automerge` en un PR lo deja **abierto aunque el CI esté verde**; sirv
 1. Rama desde `main` → commit(s).
 2. Abrir PR. `Check` corre solo.
 3. Revisión humana si hace falta (opcional; no bloquea).
-4. `Check` en verde → `Automerge` mergea por rebase.
-5. `Automerge` relanza `Check` sobre `main`; el commit que queda en `main` es el del merge.
-6. Borrar la rama (local y remota). Al ser rebase, el SHA de la rama no queda como ancestro de `main`: `git branch -d` puede negarse; si su diff ya está integrado, se borra con `-D`.
+4. `Check` en verde → `Automerge` mergea por squash (un solo commit con el título del PR).
+5. `Automerge` relanza `Check` sobre `main`; el commit que queda en `main` es el del squash, con `main` como único padre.
+6. Borrar la rama (local y remota). Al ser squash, los commits de la rama no quedan como ancestros de `main`: `git branch -d` puede negarse; si su diff ya está integrado, se borra con `-D`.
 
 Si el PR debe quedarse abierto, se le pone `no-automerge`. Para publicarlo, se quita la etiqueta y se lanza `gh workflow run check.yml --ref <rama>`.
 

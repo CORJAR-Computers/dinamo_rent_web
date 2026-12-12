@@ -167,7 +167,7 @@ npm run build
 | --- | --- |
 | Check requerido **`svelte-check + guardia de contacto`** | El PR no se mergea hasta que ese check esté en verde sobre su último commit. El nombre es literal (sale de `check.yml`), no se renombra: si cambia, la protección se queda esperando un check que ya no existe y bloquea todos los merges. |
 | **`enforce_admins: true`** | La regla la cumple **todo el mundo**, incluido el owner de la organización. No hay bypass de admin: si el check no está en verde, `git push` a `main` falla con `GH006` aunque tengas permisos de administrador. |
-| **`Automerge`** (`.github/workflows/automerge.yml`) | Cuando el check del PR termina en verde, el workflow mergea el PR por **rebase** con el `GITHUB_TOKEN` del repo, sin aprobaciones (no hay revisiones obligatorias). Luego relanza el check sobre `main`. |
+| **`Automerge`** (`.github/workflows/automerge.yml`) | Cuando el check del PR termina en verde, el workflow mergea el PR por **squash** (un commit con el título del PR) con el `GITHUB_TOKEN` del repo, sin aprobaciones (no hay revisiones obligatorias). Luego relanza el check sobre `main`. |
 | Etiqueta **`no-automerge`** | Deja el PR abierto aunque el CI esté verde. Para publicarlo: quitar la etiqueta y lanzar `gh workflow run check.yml --ref <rama>`. |
 
 Flujo normal:
