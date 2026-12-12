@@ -200,6 +200,10 @@ model Reservation {
   // Fechas y Ubicaciones
   pickupDate     DateTime
   returnDate     DateTime
+  // Instante de la devolución real reportado por el ERP (`POST /api/sync`).
+  // A diferencia de `pickupDate`/`returnDate` (medianoche UTC del día), aquí la
+  // hora importa: es el reloj fiable de la purga. Nulo = todavía no reportada.
+  returnedAt     DateTime?
   pickupTime     String   @default("10:00")
   returnTime     String   @default("10:00")
   pickupLocation String   @default("Oficina Principal — Crespo")
@@ -260,6 +264,7 @@ model Reservation {
   @@index([customerEmailHash])
   @@index([customerIdNumberHash])
   @@index([pickupDate, returnDate])
+  @@index([returnedAt])
   @@index([synced])
   @@index([syncRevision])
   @@map("reservations")
