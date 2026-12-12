@@ -4,6 +4,10 @@ import type { Prisma } from '#generated/client.js';
  * Vista pública de una reserva: lo justo para consultar el comprobante con el
  * código o la referencia de pago.
  *
+ * No lleva ningún dato identificativo del cliente: quien consulta el
+ * comprobante solo ve la reserva (código, estado, fechas, vehículo e importes).
+ * El nombre del titular no viaja por esta vía ni con el código en la mano.
+ *
  * Nunca incluye:
  *  - `payment.token` ni ids/procesos internos de la pasarela (`p2pRequestId`,
  *    `p2pProcessUrl`, `p2pOpType`, `p2pStatusMessage`): permitirían operar la
@@ -23,6 +27,8 @@ export const PUBLIC_RESERVATION_SELECT = {
   status: true,
   pickupDate: true,
   returnDate: true,
+  // Fin real del alquiler reportado por el mostrador; nulo si aún no lo reportó.
+  returnedAt: true,
   pickupTime: true,
   returnTime: true,
   pickupLocation: true,

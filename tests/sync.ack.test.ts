@@ -302,15 +302,16 @@ describe('POST /api/sync — ACK de CUSTOMER confirma el vínculo, no lo reasign
  * falla antes de que llegue a producción.
  */
 describe('contrato — claves exactas de las respuestas de /api/sync', () => {
-	it('409 de RESERVATION', async () => {
+	it('409 de RESERVATION (vínculo)', async () => {
 		state.reserva = reserva({ desktopRef: 'RES-FB-42' });
 
 		const res = await ack({ entity: 'RESERVATION', entityId: 'res_1', desktopRef: 'RES-FB-99' });
 		const body = (await res.json()) as Obj;
 
-		expect(Object.keys(body).sort()).toEqual(
-			[...CONTRATO_SYNC.respuestas['409'].RESERVATION].sort()
-		);
+		// El 409 de vínculo no lleva `codigo` ni los tres campos de la devolución:
+		// esos solo viajan en el 409 de devolución ya registrada, que cubre
+		// `sync.returnedAt.test.ts`.
+		expect(Object.keys(body).sort()).toEqual([...CONTRATO_SYNC.respuestas['409'].RESERVATION].sort());
 	});
 
 	it('409 de CUSTOMER', async () => {
@@ -345,6 +346,8 @@ describe('contrato — claves exactas de las respuestas de /api/sync', () => {
 			entityId: 'res_1',
 			desktopCustomerId: 'abc'
 		});
+		// Este 400 (parámetro inválido) va sin `codigo`; solo lo llevan los rechazos
+		// de la devolución, declarados aparte en `400_DEVOLUCION`.
 		expect(Object.keys((await badRequest.json()) as Obj).sort()).toEqual(
 			[...CONTRATO_SYNC.respuestas['400']].sort()
 		);

@@ -4,9 +4,11 @@ import { verifySyncToken, isUserAdmin } from '#lib/server/adminAuth.js';
 import { OPERATIONAL_STATUSES } from '#lib/server/syncEvents.js';
 import { SIN_FOTOS_EXPEDIENTE } from '#lib/server/pii.js';
 import {
+  CODIGOS_ERROR,
   ENTIDAD_CUSTOMER,
   ENTIDAD_RESERVATION,
   conflictoDeCliente,
+  conflictoDeDevolucion,
   conflictoDeReserva,
 } from '#lib/server/syncContract.js';
 
@@ -50,6 +52,20 @@ function parseRecentLimit(raw: string | null): number | null {
 
 /** Prefijo con el que el webhook de PlacetoPay/Evertec deja su línea en `SyncLog`. */
 const PREFIJO_WEBHOOK = '[Webhook Evertec]';
+
+/**
+ * `returnedAt` es un instante, no una fecha de calendario: se exige el offset
+ * explícito. Sin él, `new Date('2026-12-06T14:30')` se interpreta en la zona del
+ * servidor (UTC en Vercel) y la devolución se desplaza cinco horas en silencio.
+ */
+const OFFSET_ISO = /(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Margen del reloj del mostrador: una devolución puede llegar unos minutos por
+ * delante del reloj del servidor sin ser un error del dato. Más que eso es un
+ * reloj adelantado y el ACK se puede reintentar.
+ */
+const MARGEN_RELOJ_DEVOLUCION_MS = 5 * 60 * 1000;
 
 export const GET: RequestHandler = async ({ url, request, cookies }) => {
   // Verificación estricta de autorización para sincronización o panel administrativo
@@ -238,6 +254,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
       entity,
       desktopRef: providedRef,
       desktopCustomerId,
+      returnedAt,
     } = b || {};
 
     if (entityId && entity) {
@@ -298,12 +315,107 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
           );
         }
 
+        // Devolución real reportada por el ERP. Se valida después del vínculo:
+        // un 409 de `desktopRef` no debe dejar además una devolución a medias.
+        let devueltoAt: Date | null = null;
+        if (returnedAt !== undefined && returnedAt !== null) {
+          const instante =
+            typeof returnedAt === 'string' ? Date.parse(returnedAt) : Number.NaN;
+          // Un solo rechazo para todo lo que no sea un instante con offset: el
+          // ERP corrige el campo igual en los dos casos.
+          if (
+            typeof returnedAt !== 'string' ||
+            !OFFSET_ISO.test(returnedAt) ||
+            Number.isNaN(instante)
+          ) {
+            return Response.json(
+              {
+                ok: false,
+                error:
+                  '`returnedAt` debe ser una fecha ISO-8601 con offset (`Z` o `±HH:MM`).',
+                codigo: CODIGOS_ERROR.DEVOLUCION_INVALIDA,
+              },
+              { status: 400 }
+            );
+          }
+
+          // Una devolución anterior al inicio del alquiler es un dato imposible:
+          // si se guardara, el reloj de la purga quedaría antes de la entrega.
+          if (instante < res.pickupDate.getTime()) {
+            return Response.json(
+              {
+                ok: false,
+                error: '`returnedAt` es anterior a la fecha de entrega de la reserva.',
+                codigo: CODIGOS_ERROR.DEVOLUCION_INVALIDA,
+              },
+              { status: 400 }
+            );
+          }
+
+          // El reloj del mostrador puede ir unos minutos adelantado: se pide
+          // reintento en vez de guardar una devolución futura.
+          if (instante > Date.now() + MARGEN_RELOJ_DEVOLUCION_MS) {
+            return Response.json(
+              {
+                ok: false,
+                error: '`returnedAt` está en el futuro; revisa el reloj del mostrador.',
+                codigo: CODIGOS_ERROR.DEVOLUCION_EN_FUTURO,
+              },
+              { status: 400 }
+            );
+          }
+
+          const devolucionGuardada = res.returnedAt ? res.returnedAt.getTime() : null;
+          if (devolucionGuardada !== null && devolucionGuardada !== instante) {
+            const instanteGuardado = new Date(devolucionGuardada).toISOString();
+            await db.syncLog.create({
+              data: {
+                entity: 'RESERVATION',
+                entityId,
+                action: 'UPDATE',
+                status: 'FAILED',
+                message: `ACK rechazado para ${res.code}: la devolución ya estaba registrada en ${instanteGuardado} y llegó ${new Date(instante).toISOString()}`,
+              },
+            });
+            return Response.json(
+              conflictoDeDevolucion(
+                `La devolución de ${res.code} ya estaba registrada. Un ACK no la corrige.`,
+                desktopRef,
+                instanteGuardado,
+                new Date(instante).toISOString()
+              ),
+              { status: 409 }
+            );
+          }
+
+          devueltoAt = new Date(instante);
+        }
+
+        // Reintento del poller: la misma devolución ya está escrita en la reserva.
+        // No se reescribe ni se deja una línea de bitácora cada 30 s.
+        if (
+          res.synced &&
+          res.returnedAt &&
+          devueltoAt &&
+          res.returnedAt.getTime() === devueltoAt.getTime()
+        ) {
+          return Response.json({
+            ok: true,
+            message: 'Devolución ya aplicada',
+            desktopRef,
+            desktopCustomerId: idClienteMostrador,
+            returnedAt: res.returnedAt.toISOString(),
+          });
+        }
+
         await db.reservation.update({
           where: { id: entityId },
           data: {
             synced: true,
             syncedAt: new Date(),
             desktopRef,
+            // La primera devolución gana; el 409 inmutable ya cubrió el resto.
+            ...(devueltoAt && !res.returnedAt ? { returnedAt: devueltoAt } : {}),
           },
         });
 
@@ -347,7 +459,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
             entityId,
             action: 'UPDATE',
             status: 'SYNCED',
-            message: `Reserva ${res.code} sincronizada con contrato Firebird ${desktopRef}${idClienteMostrador !== null ? ` (Cliente ID: ${idClienteMostrador})` : ''}`,
+            message: `Reserva ${res.code} sincronizada con contrato Firebird ${desktopRef}${idClienteMostrador !== null ? ` (Cliente ID: ${idClienteMostrador})` : ''}${devueltoAt ? ` (devolución ${devueltoAt.toISOString()})` : ''}`,
             syncedAt: new Date(),
           },
         });
@@ -357,6 +469,9 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
           message: 'Sincronizado con software de escritorio',
           desktopRef,
           desktopCustomerId: idClienteMostrador,
+          // Eco del instante guardado: es la comprobación de que la web ya
+          // entiende el campo. Un ERP nuevo contra esta respuesta borra su fila.
+          returnedAt: (devueltoAt ?? res.returnedAt)?.toISOString() ?? null,
         });
       }
 

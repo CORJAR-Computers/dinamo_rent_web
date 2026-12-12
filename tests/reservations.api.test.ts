@@ -114,6 +114,8 @@ function fullReservation(): Obj {
 		notes: 'Nota interna del mostrador',
 		synced: true,
 		syncedAt: new Date('2026-11-20T12:00:00.000Z'),
+		// Devolución real reportada por el ERP: es el reloj de la purga.
+		returnedAt: new Date('2026-11-25T18:00:00.000Z'),
 		desktopRef: 'DESK-123456',
 		vehicle: { id: 'veh_1', name: 'Kia Picanto', image: '/cars/picanto.jpg', plate: 'ABC123' },
 		payment: {
@@ -214,7 +216,12 @@ describe('GET /api/reservations — vista pública', () => {
 		}
 		// Lo que el comprobante necesita sí sigue en la allowlist.
 		expect(SELECTED).toEqual(
-			expect.arrayContaining(['code', 'payment.cardLast4', 'payment.tokenStatus'])
+			expect.arrayContaining([
+				'code',
+				'returnedAt',
+				'payment.cardLast4',
+				'payment.tokenStatus'
+			])
 		);
 	});
 
@@ -247,7 +254,14 @@ describe('GET /api/reservations — vista pública', () => {
 		// Y lo permitido no se perdió por el camino.
 		expect(body).toMatchObject({
 			count: 1,
-			reservations: [{ code: 'DIN-2026-0001', payment: { cardLast4: '4242', tokenStatus: 'ACTIVO' } }]
+			reservations: [
+				{
+					code: 'DIN-2026-0001',
+					// El comprobante ve el fin real del alquiler, no solo la fecha pactada.
+					returnedAt: '2026-11-25T18:00:00.000Z',
+					payment: { cardLast4: '4242', tokenStatus: 'ACTIVO' }
+				}
+			]
 		});
 	});
 

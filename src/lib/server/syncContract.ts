@@ -23,26 +23,38 @@ export const CONTRATO_SYNC = {
 		entity: 'RESERVATION | CUSTOMER',
 		entityId: 'id de la fila en la web',
 		desktopRef: 'opcional · RES-FB-<id> · solo RESERVATION',
-		desktopCustomerId: 'opcional · entero positivo · id del cliente en Firebird'
+		desktopCustomerId: 'opcional · entero positivo · id del cliente en Firebird',
+		returnedAt:
+			'opcional · ISO-8601 con offset (`Z` o `±HH:MM`) · solo RESERVATION · instante de la devolución real'
 	},
 	estadosReserva: ['PENDIENTE', 'CONFIRMADA', 'PAGADA', 'EN_CURSO', 'FINALIZADA', 'CANCELADA'],
 	estadosOperativos: ['CONFIRMADA', 'PAGADA', 'PENDIENTE'],
 	estadosFeed: ['CONFIRMADA', 'PAGADA', 'PENDIENTE', 'CANCELADA'],
 	respuestas: {
 		'200': {
-			RESERVATION: ['ok', 'message', 'desktopRef', 'desktopCustomerId'],
+			RESERVATION: ['ok', 'message', 'desktopRef', 'desktopCustomerId', 'returnedAt'],
 			CUSTOMER: ['ok', 'message', 'desktopCustomerId']
 		},
 		'400': ['ok', 'error'],
+		// Los rechazos propios de la devolución añaden `codigo` para que el ERP
+		// decida sin leer el texto.
+		'400_DEVOLUCION': ['ok', 'error', 'codigo'],
 		'401': ['ok', 'error'],
 		'404': ['ok', 'error'],
 		'409': {
-			RESERVATION: [
+			// Vínculo del contrato: un ACK con otro `desktopRef`.
+			RESERVATION: ['ok', 'error', 'desktopRef', 'expectedDesktopRef', 'receivedDesktopRef'],
+			// Devolución ya registrada: añade `codigo` y el instante guardado.
+			RESERVATION_DEVOLUCION: [
 				'ok',
 				'error',
+				'codigo',
 				'desktopRef',
 				'expectedDesktopRef',
-				'receivedDesktopRef'
+				'receivedDesktopRef',
+				'returnedAt',
+				'expectedReturnedAt',
+				'receivedReturnedAt'
 			],
 			CUSTOMER: [
 				'ok',
@@ -53,6 +65,16 @@ export const CONTRATO_SYNC = {
 			]
 		}
 	}
+} as const;
+
+/**
+ * Códigos aditivos de error para que el ERP decida sin leer el texto: el 400 se
+ * reintenta o se descarta según el caso, y una cola muda es peor que un aviso.
+ */
+export const CODIGOS_ERROR = {
+	DEVOLUCION_INVALIDA: 'DEVOLUCION_INVALIDA',
+	DEVOLUCION_EN_FUTURO: 'DEVOLUCION_EN_FUTURO',
+	DEVOLUCION_INMUTABLE: 'DEVOLUCION_INMUTABLE'
 } as const;
 
 export const ENTIDAD_RESERVATION = 'RESERVATION' as const;
@@ -75,6 +97,31 @@ export function conflictoDeReserva(
 		desktopRef: refActual,
 		expectedDesktopRef: refActual,
 		receivedDesktopRef: refRecibida
+	};
+}
+
+/**
+ * 409 de devolución: la web ya tiene otro `returnedAt` para esa reserva.
+ *
+ * Un dato que mueve una decisión automática (aquí, el reloj de la purga) no se
+ * corrige por red: si el mostrador se equivocó, se arregla a mano en la web.
+ */
+export function conflictoDeDevolucion(
+	error: string,
+	refActual: string,
+	returnedAtActual: string,
+	returnedAtRecibido: string
+): Record<string, unknown> {
+	return {
+		ok: false,
+		error,
+		codigo: CODIGOS_ERROR.DEVOLUCION_INMUTABLE,
+		desktopRef: refActual,
+		expectedDesktopRef: refActual,
+		receivedDesktopRef: refActual,
+		returnedAt: returnedAtActual,
+		expectedReturnedAt: returnedAtActual,
+		receivedReturnedAt: returnedAtRecibido
 	};
 }
 
