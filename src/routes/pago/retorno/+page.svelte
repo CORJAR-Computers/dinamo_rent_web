@@ -5,6 +5,7 @@
         formatCurrency,
         formatDatePretty,
         formatDateTimePretty,
+        textoDevolucionComprobante,
     } from "#lib/utils/formatters.js";
     import { whatsappLink, CONTACT_PHONES, OFFICE_ADDRESS_CITY } from "#lib/data/contact.js";
     import { FLEET_SECTION } from "#lib/data/sections.js";
@@ -23,6 +24,12 @@
         insurancePlan: string;
         pickupDate: string;
         returnDate: string;
+        /**
+         * Instante real de la devolución reportado por el mostrador (ISO con
+         * offset) o `null` si todavía no la registró. Manda sobre `returnDate`,
+         * que es medianoche UTC del día pactado.
+         */
+        returnedAt?: string | null;
         pickupLocation: string;
         pickupTime?: string;
         returnTime?: string;
@@ -765,9 +772,9 @@
             </p>
             <p>
                 <span class="text-slate-500">Devolución:</span>
-                {formatDatePretty(r.returnDate)}{#if r.returnTime}<span
-                        > · {r.returnTime}</span
-                    >{/if}
+                <!-- Fin real del alquiler si el mostrador ya lo reportó; si no,
+                     la fecha pactada del contrato. -->
+                {textoDevolucionComprobante(r.returnedAt, r.returnDate, r.returnTime)}
             </p>
             <p>
                 <span class="text-slate-500">Duración:</span>

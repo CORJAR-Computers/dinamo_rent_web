@@ -30,6 +30,29 @@ export function formatDateTimePretty(dateString: string): string {
   }).format(d);
 }
 
+/**
+ * Fila «Devolución» del comprobante público.
+ *
+ * `returnedAt` es el instante real que reportó el mostrador (ISO con offset):
+ * cuando existe manda, con hora de Colombia, y la fecha pactada del contrato
+ * queda al lado como referencia. Sin él se pinta la fecha pactada, que es lo
+ * único que hay. Vive aquí y no en la plantilla para poder probar los dos
+ * caminos con el payload real de `/api/reservations`.
+ */
+export function textoDevolucionComprobante(
+  returnedAt: string | null | undefined,
+  returnDate: string,
+  returnTime?: string | null
+): string {
+  const pactada = `${formatDatePretty(returnDate)}${returnTime ? ` · ${returnTime}` : ''}`;
+  // `formatDateTimePretty` devuelve el texto tal cual si no lo entiende: aquí
+  // un valor ilegible cuenta como ausente, no como fin real del alquiler.
+  const real = returnedAt && !Number.isNaN(Date.parse(returnedAt)) ? formatDateTimePretty(returnedAt) : '';
+  // Sin `returnedAt`, o con un valor ilegible, el respaldo es la fecha pactada.
+  if (!real) return pactada;
+  return `${real} · pactada ${formatDatePretty(returnDate)}`;
+}
+
 export function formatDatePretty(dateString: string): string {
   if (!dateString) return '';
   const parts = dateString.split('-');

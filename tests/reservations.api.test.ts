@@ -69,6 +69,7 @@ const { GET: getReservation } = (await import('../src/routes/api/reservations/[i
 	GET: Handler;
 };
 const { PUBLIC_RESERVATION_SELECT } = await import('../src/lib/server/reservationView.js');
+const { textoDevolucionComprobante } = await import('../src/lib/utils/formatters.js');
 
 type Handler = (ctx: {
 	url: URL;
@@ -99,6 +100,9 @@ function fullReservation(): Obj {
 		code: 'DIN-2026-0001',
 		status: 'PAGADA',
 		pickupTime: '10:00',
+		pickupDate: new Date('2026-11-21T00:00:00.000Z'),
+		returnDate: new Date('2026-11-25T00:00:00.000Z'),
+		returnTime: '10:00',
 		pickupLocation: 'Oficina Principal — Crespo',
 		days: 4,
 		totalAmount: 571200,
@@ -263,6 +267,37 @@ describe('GET /api/reservations — vista pública', () => {
 				}
 			]
 		});
+	});
+
+	it('el payload del comprobante trae el fin real del alquiler y la ficha lo pinta', async () => {
+		// Cierra la cadena completa: fila de la base → `select` público → JSON del
+		// endpoint → texto de la fila «Devolución» del comprobante.
+		const res = await listReservations(request('/api/reservations', '?code=DIN-2026-0001'));
+		const body = (await res.json()) as {
+			reservations: Array<{ returnedAt: string | null; returnDate: string; returnTime: string }>;
+		};
+		const fila = body.reservations[0];
+
+		// Date de Prisma serializado a ISO con offset, no la fecha de calendario.
+		expect(fila.returnedAt).toBe('2026-11-25T18:00:00.000Z');
+		const texto = textoDevolucionComprobante(fila.returnedAt, fila.returnDate, fila.returnTime);
+		expect(texto).toContain('pactada');
+		expect(texto).toMatch(/1:00/);
+	});
+
+	it('sin devolución reportada el payload deja `returnedAt` nulo y la ficha usa la fecha pactada', async () => {
+		state.rows = [{ ...fullReservation(), returnedAt: null }];
+
+		const res = await listReservations(request('/api/reservations', '?code=DIN-2026-0001'));
+		const body = (await res.json()) as {
+			reservations: Array<{ returnedAt: string | null; returnDate: string; returnTime: string }>;
+		};
+		const fila = body.reservations[0];
+
+		expect(fila.returnedAt).toBeNull();
+		const texto = textoDevolucionComprobante(fila.returnedAt, fila.returnDate, fila.returnTime);
+		expect(texto).not.toContain('pactada');
+		expect(texto).toContain('· 10:00');
 	});
 
 	it('resuelve los códigos antiguos de 13 caracteres por igualdad exacta', async () => {

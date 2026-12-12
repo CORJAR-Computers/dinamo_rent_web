@@ -1,5 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import {
+	formatDatePretty,
+	textoDevolucionComprobante
+} from '../src/lib/utils/formatters.js';
 
 /**
  * `src/routes/pago/retorno/+page.svelte` — comprobante público de la reserva.
@@ -70,6 +74,14 @@ describe('comprobante público — la reserva se identifica por su código', () 
 		expect(ficha).toMatch(/Código:<\/span>\s*<span[^>]*>\{r\.code\}/);
 	});
 
+	it('la ficha del comprobante pinta el fin real y pasa la fecha pactada de respaldo', () => {
+		const ficha = cuerpoDeSnippet('receiptTrip(r: ReservationData)');
+
+		// La plantilla no formatea por su cuenta: entrega los tres datos a la
+		// función, que es la que se prueba abajo con el payload real.
+		expect(ficha).toMatch(/\{textoDevolucionComprobante\(r\.returnedAt, r\.returnDate, r\.returnTime\)\}/);
+	});
+
 	it('la ficha del comprobante no interpola datos del titular', () => {
 		const ficha = cuerpoDeSnippet('receiptTrip(r: ReservationData)');
 
@@ -81,5 +93,34 @@ describe('comprobante público — la reserva se identifica por su código', () 
 		// público lo devolviera: el filtro del servidor y el de aquí caerían
 		// juntos, que es justo lo que hay que impedir.
 		expect(fuente).not.toMatch(/customerName|customerLastname/);
+	});
+});
+
+describe('comprobante público — fin real del alquiler en la fila «Devolución»', () => {
+	it('con devolución registrada pinta el instante en hora de Colombia y la fecha pactada al lado', () => {
+		// Mismo valor que devuelve `/api/reservations` (Date serializado a ISO) y
+		// misma fecha pactada del contrato.
+		const texto = textoDevolucionComprobante('2026-11-25T18:00:00.000Z', '2026-11-25', '10:00');
+
+		// 18:00 UTC son las 13:00 en Colombia: la hora del mostrador, no la del servidor.
+		expect(texto).toMatch(/1:00/);
+		expect(texto).not.toContain('18:00');
+		expect(texto).toContain('pactada');
+		expect(texto).toContain(formatDatePretty('2026-11-25'));
+	});
+
+	it('sin devolución registrada deja la fecha pactada como hoy', () => {
+		for (const returnedAt of [null, undefined, '']) {
+			const texto = textoDevolucionComprobante(returnedAt, '2026-12-01', '10:00');
+
+			expect(texto).toBe(`${formatDatePretty('2026-12-01')} · 10:00`);
+			expect(texto).not.toContain('pactada');
+		}
+	});
+
+	it('un instante ilegible no rompe la ficha: cae a la fecha pactada', () => {
+		const texto = textoDevolucionComprobante('no-es-fecha', '2026-12-01', null);
+
+		expect(texto).toBe(formatDatePretty('2026-12-01'));
 	});
 });
