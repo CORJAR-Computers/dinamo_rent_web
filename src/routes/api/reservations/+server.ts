@@ -329,8 +329,10 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
     const totalAmount = taxes.total;
     const blockingAmount = calcBlockingAmount(baseAmount, extrasAmount, insuranceAmount);
 
-    // Código único: los intentos están acotados para que un año con las 9.000
-    // combinaciones ocupadas no deje el endpoint en un bucle infinito.
+    // Código único: los intentos están acotados para que un año sin combinaciones
+    // libres (o una base con el índice desincronizado) no deje el endpoint en un
+    // bucle infinito. El azar nuevo ofrece ~1,1·10¹² combinaciones al año, así que
+    // dos choques seguidos son improbables; el tope sigue siendo 20.
     let code = genReservationCode();
     let codeTaken = true;
     for (let attempt = 0; attempt < 20 && codeTaken; attempt++) {
