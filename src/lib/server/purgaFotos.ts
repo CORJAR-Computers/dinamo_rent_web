@@ -1,4 +1,4 @@
-import type { PrismaClient } from "#generated/client.js";
+import type { Prisma, PrismaClient } from "#generated/client.js";
 
 /**
  * Purga por antigüedad de las fotos del expediente
@@ -15,10 +15,22 @@ import type { PrismaClient } from "#generated/client.js";
  * 90 días desde su devolución real, y una reserva sin devolución reportada
  * (o cancelada) sigue purgándose por su fecha pactada.
  *
+ * Tope de seguridad: una reserva que sigue `EN_CURSO` sin devolución reportada
+ * no se purga a los 90 días, pero tampoco se guarda para siempre. A los 365 días
+ * de su fecha pactada se purga igual: es una red contra una reserva que nunca se
+ * cerró en el ERP.
+ *
  * La purga usa `dbSinPii`: no hay nada que descifrar, solo escribir `NULL`.
  */
 
 export const DIAS_RETENCION_FOTOS = 90;
+/** Tope de retención de una `EN_CURSO` sin devolución reportada. */
+export const DIAS_RETENCION_MAXIMA = 365;
+/**
+ * Días de aviso antes del tope. El mostrador ve la reserva antes de que la
+ * purga le quite la foto y puede cerrarla o corregir la fecha en el ERP.
+ */
+export const DIAS_AVISO_TOPE = 30;
 export const LOTE_PURGA_DEFECTO = 100;
 export const LOTE_PURGA_MAXIMO = 500;
 
@@ -30,6 +42,29 @@ export function corteDeRetencion(ahora: Date = new Date()): Date {
 }
 
 /**
+ * Fecha de corte del tope: 365 días desde la fecha pactada.
+ *
+ * Se deriva del corte de retención (90 días) en lugar de mirar el reloj otra
+ * vez: son los 275 días que faltan hasta el tope. Así una corrida usa un solo
+ * reloj y la condición es exacta también en pruebas.
+ */
+export function corteDelTope(corte: Date): Date {
+  return new Date(
+    corte.getTime() - (DIAS_RETENCION_MAXIMA - DIAS_RETENCION_FOTOS) * DIA_MS,
+  );
+}
+
+/**
+ * Fecha de corte del aviso: empieza `DIAS_AVISO_TOPE` días antes del tope.
+ *
+ * Una reserva con la fecha pactada entre el tope y esta fecha se purga en la
+ * próxima corrida. El aviso es la última ventana para arreglarlo en el ERP.
+ */
+export function corteDeAviso(corte: Date): Date {
+  return new Date(corteDelTope(corte).getTime() + DIAS_AVISO_TOPE * DIA_MS);
+}
+
+/**
  * Reservas con alguna foto y devolución anterior al corte.
  *
  * El reloj es `COALESCE(returnedAt, returnDate)`: se purga si la devolución
@@ -38,20 +73,33 @@ export function corteDeRetencion(ahora: Date = new Date()): Date {
  * condición sobre `NULL` no casa, así que cada rama se decide sola:
  *  - `returnedAt <= corte` nunca casa con `returnedAt` nulo;
  *  - `returnedAt = NULL AND returnDate <= corte` solo aplica a las filas sin
- *    devolución reportada.
+ *    devolución reportada, y **salta las que siguen `EN_CURSO`**: el coche no
+ *    ha vuelto, así que la foto es la única forma de saber quién lo tiene.
+ *
+ * La exclusión de `EN_CURSO` solo vale mientras no haya devolución reportada: en
+ * cuanto el ERP escribe `returnedAt`, el reloj real manda y la fila se purga
+ * aunque el estado se quede atrás.
+ *
+ * Tope de seguridad: una `EN_CURSO` sin devolución reportada se purga igual si
+ * su fecha pactada superó `tope` (365 días). Sin él, una reserva que nunca se
+ * cierra guardaría las fotos para siempre. Es la tercera rama del `OR`.
  *
  * `not: ""` excluye a la vez `NULL` y la cadena vacía: en SQL `col <> ''` no
  * casa con `NULL`, y una cadena vacía no es una imagen. Así una fila a medio
  * migrar (columna vacía, sin foto) no se cuenta como pendiente ni se reescribe
  * en cada pasada.
  */
-export function wherePurgable(corte: Date) {
+export function wherePurgable(
+  corte: Date,
+  tope: Date = corteDelTope(corte),
+): Prisma.ReservationWhereInput {
   return {
     AND: [
       {
         OR: [
           { returnedAt: { lte: corte } },
-          { returnedAt: null, returnDate: { lte: corte } },
+          { returnedAt: null, returnDate: { lte: corte }, status: { not: "EN_CURSO" } },
+          { returnedAt: null, returnDate: { lte: tope } },
         ],
       },
       {
@@ -81,6 +129,54 @@ export type OpcionesPurga = {
   aplicar: boolean;
 };
 
+export type AvisoTope = {
+  /** Reservas `EN_CURSO` sin devolución que el tope purgará pronto. */
+  total: number;
+  /** Unos pocos códigos para que el mostrador sepa cuáles son. */
+  codigos: string[];
+};
+
+/**
+ * Aviso previo al tope: reservas `EN_CURSO` sin devolución reportada cuya fecha
+ * pactada cae entre el tope y `DIAS_AVISO_TOPE` días después.
+ *
+ * No borra nada. Solo dice cuántas fotos se perderán en la próxima corrida y
+ * cuáles son, para que el mostrador cierre la reserva o corrija el dato antes.
+ * Es distinto de la purga: esas filas aún no cumplen `wherePurgable`.
+ */
+export async function avisarTope(
+  prisma: ClientePurga,
+  corte: Date,
+  maxCodigos = 5,
+): Promise<AvisoTope> {
+  const tope = corteDelTope(corte);
+  const where: Prisma.ReservationWhereInput = {
+    AND: [
+      // `gt: tope` deja fuera las que ya entran en la rama del tope.
+      { returnedAt: null, status: "EN_CURSO", returnDate: { gt: tope, lte: corteDeAviso(corte) } },
+      {
+        OR: [
+          { docPhotoUrl: { not: "" } },
+          { licensePhotoUrl: { not: "" } },
+          { signatureDataUrl: { not: "" } },
+        ],
+      },
+    ],
+  };
+
+  const total = await prisma.reservation.count({ where });
+  if (total === 0) return { total, codigos: [] };
+
+  const filas = await prisma.reservation.findMany({
+    where,
+    orderBy: [{ returnDate: "asc" }, { id: "asc" }],
+    take: maxCodigos,
+    select: { code: true },
+  });
+
+  return { total, codigos: filas.map((fila) => fila.code) };
+}
+
 export type ResultadoPurgaLote = {
   corte: string;
   lote: number;
@@ -91,6 +187,12 @@ export type ResultadoPurgaLote = {
   procesadas: number;
   /** Filas realmente puestas a `NULL` (0 en simulación). */
   purgadas: number;
+  /**
+   * De las purgadas, cuántas solo caían por el tope: `EN_CURSO` sin devolución
+   * reportada. Es la foto de un coche que puede seguir fuera, así que se cuenta
+   * aparte para que el cron lo diga.
+   */
+  purgadasPorTope: number;
   /** Pendientes que quedan después de este lote. */
   restantes: number;
   codigos: string[];
@@ -120,10 +222,16 @@ export async function purgarFotosLote(
     where,
     orderBy: [{ returnDate: "asc" }, { id: "asc" }],
     take: lote,
-    select: { id: true, code: true },
+    select: { id: true, code: true, status: true, returnedAt: true },
   });
 
+  // Las que sin el tope seguirían guardadas: el coche no ha vuelto.
+  const soloPorTope = filas.filter(
+    (fila) => fila.returnedAt === null && fila.status === "EN_CURSO",
+  ).length;
+
   let purgadas = 0;
+  let purgadasPorTope = 0;
   if (aplicar && filas.length > 0) {
     const resultado = await prisma.reservation.updateMany({
       where: { id: { in: filas.map((fila) => fila.id) }, ...where },
@@ -134,6 +242,10 @@ export async function purgarFotosLote(
       },
     });
     purgadas = resultado.count;
+    // Si la escritura tocó menos filas de las leídas, alguna cambió entre la
+    // lectura y la escritura: no se le puede atribuir el tope con seguridad.
+    // Se acota al número realmente escrito.
+    purgadasPorTope = resultado.count === 0 ? 0 : Math.min(soloPorTope, resultado.count);
   }
 
   return {
@@ -143,6 +255,7 @@ export async function purgarFotosLote(
     pendientesAntes,
     procesadas: filas.length,
     purgadas,
+    purgadasPorTope,
     restantes: Math.max(0, pendientesAntes - purgadas),
     codigos: filas.map((fila) => fila.code),
   };
