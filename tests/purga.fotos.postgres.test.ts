@@ -81,6 +81,8 @@ describePg('purga de fotos — Postgres real', () => {
   /** Reserva cruda, sin la extensión de PII: la purga lee `dbSinPii`. */
   async function crearReserva(opciones: {
     returnDate: Date;
+    /** Estado del enum de Prisma; por defecto `PENDIENTE`. */
+    status?: 'EN_CURSO' | 'PENDIENTE' | 'FINALIZADA' | 'CANCELADA';
     docPhotoUrl?: string | null;
     licensePhotoUrl?: string | null;
     signatureDataUrl?: string | null;
@@ -93,11 +95,11 @@ describePg('purga de fotos — Postgres real', () => {
         (id, code, "vehicleId", "customerName", "customerLastname",
          "customerEmail", "customerPhone", "customerIdNumber",
          "pickupDate", "returnDate", days, "baseAmount", "totalAmount",
-         "docPhotoUrl", "licensePhotoUrl", "signatureDataUrl", "createdAt", "updatedAt")
+         "docPhotoUrl", "licensePhotoUrl", "signatureDataUrl", status, "createdAt", "updatedAt")
        VALUES ($1,$2,'veh_purga','Ana','Pérez',
          'ana@example.com','3001234567','1020304050',
          $3,$4,3,450000,450000,
-         $5,$6,$7, now(), now())`,
+         $5,$6,$7, $8::"ReservationStatus", now(), now())`,
       [
         `res_purga_${ordinal}`,
         code,
@@ -106,6 +108,7 @@ describePg('purga de fotos — Postgres real', () => {
         opciones.docPhotoUrl ?? null,
         opciones.licensePhotoUrl ?? null,
         opciones.signatureDataUrl ?? null,
+        opciones.status ?? 'PENDIENTE',
       ]
     );
 
@@ -345,6 +348,54 @@ describePg('purga de fotos — Postgres real', () => {
     expect(despues[0].customerIdNumber).toBe(antes[0].customerIdNumber);
     expect(despues[0].totalAmount).toBe(antes[0].totalAmount);
     expect(despues[0].returnDate.getTime()).toBe(antes[0].returnDate.getTime());
+  });
+
+  it('respeta EN_CURSO sin devolución y aplica el tope de 365 días en SQL', async () => {
+    // Con el corte en AHORA − 90 días: 250 días antes del corte son 340 días de
+    // reloj (dentro del tope) y 300 son 390 (pasado el tope).
+    const enCursoDentro = await crearReserva({
+      returnDate: new Date(CORTE.getTime() - 250 * DIA_MS),
+      status: 'EN_CURSO',
+      docPhotoUrl: FOTO,
+      licensePhotoUrl: FOTO,
+      signatureDataUrl: FOTO,
+    });
+    const enCursoPasado = await crearReserva({
+      returnDate: new Date(CORTE.getTime() - 300 * DIA_MS),
+      status: 'EN_CURSO',
+      docPhotoUrl: FOTO,
+      licensePhotoUrl: FOTO,
+      signatureDataUrl: FOTO,
+    });
+    // Misma edad que la primera, pero cerrada: cae por los 90 días.
+    const cerrada = await crearReserva({
+      returnDate: new Date(CORTE.getTime() - 250 * DIA_MS),
+      status: 'FINALIZADA',
+      docPhotoUrl: FOTO,
+      licensePhotoUrl: FOTO,
+      signatureDataUrl: FOTO,
+    });
+
+    const simulacion = await purgarFotosLote(base!, { corte: CORTE, lote: 10, aplicar: false });
+    // `status not EN_CURSO` deja fuera a la primera; la del tope y la cerrada sí.
+    expect(simulacion.codigos).not.toContain(enCursoDentro);
+    expect(simulacion.codigos).toContain(enCursoPasado);
+    expect(simulacion.codigos).toContain(cerrada);
+
+    const resultado = await purgarFotosLote(base!, { corte: CORTE, lote: 10, aplicar: true });
+    expect(resultado.purgadasPorTope).toBe(1);
+
+    // La EN_CURSO dentro del tope conserva sus fotos.
+    const protegida = await leer(enCursoDentro);
+    expect(protegida.docPhotoUrl).toBe(FOTO);
+    expect(protegida.signatureDataUrl).toBe(FOTO);
+    // La del tope y la cerrada pierden las tres.
+    for (const code of [enCursoPasado, cerrada]) {
+      const fila = await leer(code);
+      expect(fila.docPhotoUrl, code).toBeNull();
+      expect(fila.licensePhotoUrl, code).toBeNull();
+      expect(fila.signatureDataUrl, code).toBeNull();
+    }
   });
 
   it('drena por lotes con updateMany, del más antiguo al más reciente', async () => {
