@@ -475,6 +475,45 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(store.reservations[0].docPhotoUrl).toBeNull();
   });
 
+  it("el borde del tope es exacto: 365 días entra y un milisegundo menos no", async () => {
+    // Reloj congelado: sin él, el borde de milisegundos depende de cuándo corra
+    // la prueba y el caso se vuelve inestable.
+    const AHORA = new Date("2026-12-07T06:00:00.000Z");
+    vi.useFakeTimers({ now: AHORA, toFake: ["Date"] });
+    try {
+      const tope = new Date(AHORA.getTime() - DIAS_RETENCION_MAXIMA * DIA);
+      store.reservations.push(
+        reserva({
+          ...FOTOS,
+          code: "DIN-TOPE-EXACTO",
+          status: "EN_CURSO",
+          returnDate: tope,
+          returnedAt: null,
+        }),
+        reserva({
+          ...FOTOS,
+          code: "DIN-TOPE-UN-MS",
+          status: "EN_CURSO",
+          returnDate: new Date(tope.getTime() + 1),
+          returnedAt: null,
+        }),
+      );
+
+      const { body } = await correr();
+
+      // `lte tope`: justo 365 días entra.
+      expect(body.purgadas).toBe(1);
+      expect(body.purgadasPorTope).toBe(1);
+      expect(body.muestra).toEqual(["DIN-TOPE-EXACTO"]);
+      // Un milisegundo después sigue protegido, y ya entra en el aviso de 30 días.
+      expect(body.avisoTope).toBe(1);
+      expect(body.muestraAviso).toEqual(["DIN-TOPE-UN-MS"]);
+      expect(store.reservations[1].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("el tope son exactamente 365 días antes de la devolución pactada", () => {
     // 90 días de corte más 275 de diferencia hasta el tope = 365 días.
     expect(
