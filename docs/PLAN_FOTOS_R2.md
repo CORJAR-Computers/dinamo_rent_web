@@ -404,9 +404,20 @@ Es la red de seguridad contra una reserva que nunca se cierra en el ERP; sin ell
 quedarían para siempre. El tope se deriva del mismo corte de 90 días (275 días más), así que una
 corrida usa un solo reloj.
 
+El tope no mira `returnedAt`: se cumple **aunque el campo traiga una fecha futura** (reloj del mostrador
+adelantado o fila editada a mano), que antes no cumplía ninguna rama y dejaba las fotos para siempre.
+Y manda aunque la devolución real sea reciente: si la fecha pactada fue hace más de un año, la foto se
+va igual. Un año de retraso no es un alquiler normal y la retención no puede crecer sin límite.
+
 Antes de borrar, avisa: desde **30 días antes del tope** el cron devuelve esas reservas en `avisoTope`
 y `muestraAviso`, y deja una línea en el log. El aviso no borra nada. Le da al mostrador la última
 ventana para cerrar la reserva o corregir la fecha pactada en el ERP.
+
+El aviso sale también por correo (`src/lib/server/avisosPurga.ts`, API HTTP de Resend): a
+`AVISO_PURGA_EMAIL` (uno o varios separados por coma), desde `AVISO_PURGA_FROM` y con
+`RESEND_API_KEY`. La respuesta del cron añade `avisoEnviado`. Si falta configuración, el proveedor
+falla o la corrida es una simulación, no se manda nada y el cron sigue: la purga nunca depende del
+correo.
 
 Lo que cambia es el orden: primero se borran los objetos en R2 y después se anulan las columnas. Si el
 borrado falla, la fila se queda como está y se reintenta. El script previsto para la Fase 6,
@@ -501,10 +512,13 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
   (100 por defecto, 500 máximo) y con presupuesto de 25 s; lo que no cabe se retoma en la corrida siguiente. Corre **una vez
   cada 24 h** (06:00 UTC), la misma cadencia que Evertec exige para la sonda P2P, así que la retención
   efectiva es de 90 a 91 días: la fila se purga en la primera ejecución posterior al corte. Cubierta por
-  `tests/purga.fotos.test.ts` (36 tests: borde, devolución real y fecha pactada, `EN_CURSO` sin devolución
-  y su tope de 365 días con el borde exacto al milisegundo, aviso previo de 30 días, contador de purgas
-  por tope, idempotencia, fila que deja de cumplir entre lectura y escritura, firma sin cédula, recientes,
-  lotes y orden por el reloj real `COALESCE(returnedAt, returnDate)`, no por la fecha pactada).
+  `tests/purga.fotos.test.ts` (42 tests: borde, devolución real y fecha pactada, `EN_CURSO` sin devolución
+  y su tope de 365 días con el borde exacto al milisegundo, aviso previo de 30 días por JSON, log y
+  correo, contador de purgas por tope, idempotencia, fila que deja de cumplir entre lectura y escritura,
+  firma sin cédula, recientes, lotes, orden por el reloj real `COALESCE(returnedAt, returnDate)` y el
+  tope que manda aunque `returnedAt` traiga una fecha futura). El envío en sí lo cubre
+  `tests/avisosPurga.test.ts` (7 tests, con un `fetch` de mentira: proveedor, varios destinatarios, sin
+  configuración, HTTP no ok y red caída).
 - **Respuesta del cron:** contadores (`pendientesIniciales`, `procesadas`, `purgadas`, `purgadasPorTope`,
   `restantes`, `pasadas`, `completada`), el aviso previo (`avisoTope` y `muestraAviso`) y `muestra` con
   **hasta 5 códigos**. `purgadasPorTope` separa las fotos que solo cayó el tope de 365 días, y el cron

@@ -1,6 +1,7 @@
 import type { RequestHandler } from "./$types";
 import { dbSinPii } from "#lib/server/db.js";
 import { isCronAuthorized } from "#lib/server/cronAuth.js";
+import { enviarAvisoPurga } from "#lib/server/avisosPurga.js";
 import {
   avisarTope,
   corteDeRetencion,
@@ -75,10 +76,14 @@ export const GET: RequestHandler = async ({ request, url }) => {
     const limite = Date.now() + PRESUPUESTO_MS;
     // Aviso previo al tope: no borra nada, solo dice qué fotos se pierden pronto.
     const aviso = await avisarTope(dbSinPii, corte);
+    let avisoEnviado = false;
     if (aviso.total > 0) {
       console.warn(
         `[Cronjob Purga Fotos] ${aviso.total} reserva(s) EN_CURSO sin devolución entran en el tope de ${DIAS_RETENCION_MAXIMA} días en menos de ${DIAS_AVISO_TOPE} días y perderán las fotos: ${aviso.codigos.join(", ")}`,
       );
+      // La simulación no manda correo: el mostrador recibiría un aviso de algo
+      // que no va a pasar en esa corrida.
+      if (!dryRun) avisoEnviado = await enviarAvisoPurga(aviso);
     }
 
     let pasadas = 0;
@@ -151,6 +156,8 @@ export const GET: RequestHandler = async ({ request, url }) => {
       /** Reservas EN_CURSO que el tope purgará en los próximos días. */
       avisoTope: aviso.total,
       muestraAviso: aviso.codigos,
+      /** El proveedor aceptó el correo de aviso (siempre `false` en simulación). */
+      avisoEnviado,
     });
   } catch (err) {
     console.error("[Cronjob Purga Fotos Error]:", err);

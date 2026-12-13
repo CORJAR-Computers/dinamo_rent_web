@@ -80,9 +80,15 @@ export function corteDeAviso(corte: Date): Date {
  * cuanto el ERP escribe `returnedAt`, el reloj real manda y la fila se purga
  * aunque el estado se quede atrás.
  *
- * Tope de seguridad: una `EN_CURSO` sin devolución reportada se purga igual si
- * su fecha pactada superó `tope` (365 días). Sin él, una reserva que nunca se
- * cierra guardaría las fotos para siempre. Es la tercera rama del `OR`.
+ * Tope de seguridad: se purga igual si la fecha pactada superó `tope` (365
+ * días), **pase lo que pase con `returnedAt`**. Sin él, una reserva que nunca se
+ * cierra guardaría las fotos para siempre, y una fila con `returnedAt` en el
+ * futuro (reloj del mostrador adelantado o dato editado a mano) no cumpliría
+ * ninguna otra rama y tampoco se purgaría nunca. Es la tercera rama del `OR`.
+ *
+ * El tope manda aunque `returnedAt` sea reciente: si el alquiler se devolvió más
+ * de un año después de la fecha pactada, la foto se va igual. Un año de retraso
+ * no es un alquiler normal, y la retención no puede crecer sin límite.
  *
  * `not: ""` excluye a la vez `NULL` y la cadena vacía: en SQL `col <> ''` no
  * casa con `NULL`, y una cadena vacía no es una imagen. Así una fila a medio
@@ -99,7 +105,7 @@ export function wherePurgable(
         OR: [
           { returnedAt: { lte: corte } },
           { returnedAt: null, returnDate: { lte: corte }, status: { not: "EN_CURSO" } },
-          { returnedAt: null, returnDate: { lte: tope } },
+          { returnDate: { lte: tope } },
         ],
       },
       {
@@ -294,10 +300,17 @@ export async function purgarFotosLote(
   const pendientesAntes = await prisma.reservation.count({ where });
   const filas = await leerCabezaPurgable(prisma, where, lote);
 
-  // Las que sin el tope seguirían guardadas: el coche no ha vuelto.
-  const soloPorTope = filas.filter(
-    (fila) => fila.returnedAt === null && fila.status === "EN_CURSO",
-  ).length;
+  // Las que sin el tope seguirían guardadas: las que no caen por el reloj de 90
+  // días (con `returnedAt`, o sin él y fuera de `EN_CURSO`).
+  const soloPorTope = filas.filter((fila) => {
+    const porDevolucion =
+      fila.returnedAt !== null && fila.returnedAt.getTime() <= corte.getTime();
+    const porPactadaSinDevolucion =
+      fila.returnedAt === null &&
+      fila.returnDate.getTime() <= corte.getTime() &&
+      fila.status !== "EN_CURSO";
+    return !porDevolucion && !porPactadaSinDevolucion;
+  }).length;
 
   let purgadas = 0;
   let purgadasPorTope = 0;

@@ -69,6 +69,7 @@ type Respuesta = {
   muestra: string[];
   avisoTope: number;
   muestraAviso: string[];
+  avisoEnviado: boolean;
 };
 
 let ordinal = 0;
@@ -124,6 +125,10 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  delete process.env.RESEND_API_KEY;
+  delete process.env.AVISO_PURGA_FROM;
+  delete process.env.AVISO_PURGA_EMAIL;
 });
 
 describe("GET /api/cron/purgar-fotos — limite de la funcion", () => {
@@ -385,6 +390,113 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(real.body.purgadasPorTope).toBe(0);
   });
 
+  it("deja una línea de log cuando el tope borra fotos y calla cuando no", async () => {
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const lineasDelTope = () =>
+      aviso.mock.calls
+        .map((llamada) => String(llamada[0]))
+        .filter((linea) => linea.includes("perdieron las fotos por el tope"));
+
+    // Purga normal: nada que avisar del tope.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-CERRADA",
+        status: "FINALIZADA",
+        returnDate: hace(150),
+      }),
+    );
+    expect((await correr()).body.purgadasPorTope).toBe(0);
+    expect(lineasDelTope()).toEqual([]);
+
+    // Una que solo cae por el tope: una línea, con el caso nombrado.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-EN-CURSO-VIEJA",
+        status: "EN_CURSO",
+        returnDate: hace(366),
+        returnedAt: null,
+      }),
+    );
+    const { body } = await correr();
+
+    expect(body.purgadas).toBe(1);
+    expect(body.purgadasPorTope).toBe(1);
+    const lineas = lineasDelTope();
+    expect(lineas).toHaveLength(1);
+    expect(lineas[0]).toContain("1 reserva(s) EN_CURSO sin devolución");
+    expect(lineas[0]).toContain("tope de 365 días");
+
+    // El contador no se arrastra entre corridas: la siguiente vuelve a cero.
+    const siguiente = await correr();
+    expect(siguiente.body.purgadas).toBe(0);
+    expect(siguiente.body.purgadasPorTope).toBe(0);
+    expect(lineasDelTope()).toHaveLength(1);
+  });
+
+  it("purga por el tope una fila con returnedAt en el futuro", async () => {
+    // Reloj del mostrador adelantado (o dato editado a mano): la devolución
+    // «ocurre» dentro de 30 días. Sin la rama del tope no cumpliría ninguna
+    // condición y las fotos se quedarían para siempre.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-FUTURO",
+        status: "EN_CURSO",
+        returnDate: hace(400),
+        returnedAt: hace(-30),
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.purgadas).toBe(1);
+    expect(body.purgadasPorTope).toBe(1);
+    expect(body.muestra).toEqual(["DIN-FUTURO"]);
+    expect(sinFotos(store.reservations[0])).toBe(true);
+  });
+
+  it("el tope manda aunque returnedAt sea reciente", async () => {
+    // Devuelta hace 10 días, pero la fecha pactada fue hace 400: un año de
+    // retraso no es un alquiler normal. La foto se va igual y se cuenta aparte.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-DEVUELTA-TARDE",
+        status: "EN_CURSO",
+        returnDate: hace(400),
+        returnedAt: hace(10),
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.purgadas).toBe(1);
+    expect(body.purgadasPorTope).toBe(1);
+    expect(sinFotos(store.reservations[0])).toBe(true);
+  });
+
+  it("no toca una devolución reciente con fecha pactada dentro del tope", async () => {
+    // Control: el tope solo mira la fecha pactada. A 200 días y devuelta hace
+    // 10, sigue protegida por el reloj real.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-RECIENTE",
+        status: "FINALIZADA",
+        returnDate: hace(200),
+        returnedAt: hace(10),
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.purgadas).toBe(0);
+    expect(body.purgadasPorTope).toBe(0);
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+  });
+
   it("protege la EN_CURSO sin devolución hasta el tope de 365 días", async () => {
     // 364 días: aún no llega al tope, así que sigue la regla de EN_CURSO y la
     // foto se queda.
@@ -426,6 +538,72 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(body.muestraAviso).toEqual(["DIN-EN-CURSO-AVISO"]);
     expect(body.purgadas).toBe(0);
     expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+  });
+
+  it("manda el aviso al correo del mostrador y no frena la purga", async () => {
+    process.env.RESEND_API_KEY = "re_de_pruebas";
+    process.env.AVISO_PURGA_FROM = "Dynamo <avisos@example.com>";
+    process.env.AVISO_PURGA_EMAIL = "mostrador@example.com";
+    const envios: { url: string; cuerpo: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: { body?: string }) => {
+      envios.push({ url: String(url), cuerpo: String(init.body) });
+      return new Response(null, { status: 200 });
+    });
+
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-EN-CURSO-AVISO",
+        status: "EN_CURSO",
+        returnDate: hace(340),
+        returnedAt: null,
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.avisoTope).toBe(1);
+    expect(body.avisoEnviado).toBe(true);
+    expect(envios).toHaveLength(1);
+    expect(envios[0].url).toBe("https://api.resend.com/emails");
+    const enviado = JSON.parse(envios[0].cuerpo) as {
+      to: string[];
+      subject: string;
+      text: string;
+    };
+    expect(enviado.to).toEqual(["mostrador@example.com"]);
+    expect(enviado.subject).toContain("1 reserva(s)");
+    expect(enviado.text).toContain("DIN-EN-CURSO-AVISO");
+    // La purga siguió su curso: esta fila no se toca, solo se avisa de ella.
+    expect(body.purgadas).toBe(0);
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+  });
+
+  it("no manda correo en simulación", async () => {
+    process.env.RESEND_API_KEY = "re_de_pruebas";
+    process.env.AVISO_PURGA_FROM = "Dynamo <avisos@example.com>";
+    process.env.AVISO_PURGA_EMAIL = "mostrador@example.com";
+    const envios: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      envios.push(String(url));
+      return new Response(null, { status: 200 });
+    });
+
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-EN-CURSO-AVISO",
+        status: "EN_CURSO",
+        returnDate: hace(340),
+        returnedAt: null,
+      }),
+    );
+
+    const { body } = await correr("?dryRun=true");
+
+    expect(body.avisoTope).toBe(1);
+    expect(body.avisoEnviado).toBe(false);
+    expect(envios).toHaveLength(0);
   });
 
   it("no avisa fuera de la ventana ni después del tope", async () => {
