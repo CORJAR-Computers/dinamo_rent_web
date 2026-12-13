@@ -198,16 +198,88 @@ export type ResultadoPurgaLote = {
   codigos: string[];
 };
 
+/** Columnas que necesita el orden: el reloj y el desempate. */
+const CAMPOS_LOTE = {
+  id: true,
+  code: true,
+  returnDate: true,
+  returnedAt: true,
+} as const;
+
+type FilaLote = {
+  id: string;
+  code: string;
+  returnDate: Date;
+  returnedAt: Date | null;
+};
+
+/** Reloj de la retención en milisegundos: `COALESCE(returnedAt, returnDate)`. */
+function relojDePurga(fila: FilaLote): number {
+  return (fila.returnedAt ?? fila.returnDate).getTime();
+}
+
+/**
+ * Cabeza de la cola de purga, ordenada por el reloj real.
+ *
+ * Prisma no sabe ordenar por `COALESCE`, y ordenar solo por `returnDate` deja al
+ * final a una reserva devuelta antes de su fecha pactada: su reloj es más
+ * antiguo, pero la fecha pactada la coloca delante. Por eso se leen dos cabezas
+ * —los que tienen devolución reportada, por `returnedAt`; los demás, por
+ * `returnDate`— y se juntan con el reloj.
+ *
+ * Es exacto, no una aproximación: cualquier fila de la cabeza real está entre
+ * las `lote` primeras de su mitad, porque en su mitad no hay más de `lote` filas
+ * con un reloj menor. Las que no entran siguen pendientes para la pasada
+ * siguiente.
+ */
+async function leerCabezaPurgable(
+  prisma: ClientePurga,
+  where: Prisma.ReservationWhereInput,
+  lote: number,
+): Promise<FilaLote[]> {
+  const [conDevolucion, sinDevolucion] = await Promise.all([
+    // `nulls: "last"` deja la mitad sin devolución a la otra consulta.
+    prisma.reservation.findMany({
+      where,
+      orderBy: [
+        { returnedAt: { sort: "asc", nulls: "last" } },
+        { returnDate: "asc" },
+        { id: "asc" },
+      ],
+      take: lote,
+      select: CAMPOS_LOTE,
+    }),
+    prisma.reservation.findMany({
+      where: { AND: [where, { returnedAt: null }] },
+      orderBy: [{ returnDate: "asc" }, { id: "asc" }],
+      take: lote,
+      select: CAMPOS_LOTE,
+    }),
+  ]);
+
+  // Deduplicado por `id`: la primera consulta ordena los nulos al final, así que
+  // puede traer alguna fila sin devolución cuando hay menos de `lote` con ella.
+  const porId = new Map<string, FilaLote>();
+  for (const fila of [...conDevolucion, ...sinDevolucion]) porId.set(fila.id, fila);
+
+  return [...porId.values()]
+    .sort(
+      (a, b) =>
+        relojDePurga(a) - relojDePurga(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
+    .slice(0, lote);
+}
+
 /**
  * Una pasada: lee hasta `lote` reservas purgables, de la devolución más antigua
- * a la más reciente, y (si `aplicar`) limpia sus tres fotos en una sola
- * escritura.
+ * a la más reciente según el reloj real, y (si `aplicar`) limpia sus tres fotos
+ * en una sola escritura.
  *
  * Es idempotente: el `where` del `updateMany` repite la condición de foto no
  * vacía y de reloj, así que una fila ya purgada no vuelve a contarse ni a
- * escribirse. El orden por `returnDate` + `id` es un desempate estable, no una
- * nota exacta del reloj: al cortar por lote el diferido es siempre el mismo y
- * no se queda una fila atrás por azar. La inclusión la decide `wherePurgable`.
+ * escribirse. El desempate por `id` es estable: al cortar por lote el diferido
+ * es siempre el mismo y no se queda una fila atrás por azar. La inclusión la
+ * decide `wherePurgable`.
  */
 export async function purgarFotosLote(
   prisma: ClientePurga,
@@ -218,12 +290,7 @@ export async function purgarFotosLote(
   const where = wherePurgable(corte);
 
   const pendientesAntes = await prisma.reservation.count({ where });
-  const filas = await prisma.reservation.findMany({
-    where,
-    orderBy: [{ returnDate: "asc" }, { id: "asc" }],
-    take: lote,
-    select: { id: true, code: true, status: true, returnedAt: true },
-  });
+  const filas = await leerCabezaPurgable(prisma, where, lote);
 
   // Las que sin el tope seguirían guardadas: el coche no ha vuelto.
   const soloPorTope = filas.filter(

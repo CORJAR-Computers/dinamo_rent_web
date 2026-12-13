@@ -501,10 +501,10 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
   (100 por defecto, 500 máximo) y con presupuesto de 25 s; lo que no cabe se retoma en la corrida siguiente. Corre **una vez
   cada 24 h** (06:00 UTC), la misma cadencia que Evertec exige para la sonda P2P, así que la retención
   efectiva es de 90 a 91 días: la fila se purga en la primera ejecución posterior al corte. Cubierta por
-  `tests/purga.fotos.test.ts` (34 tests: borde, devolución real y fecha pactada, `EN_CURSO` sin devolución
+  `tests/purga.fotos.test.ts` (35 tests: borde, devolución real y fecha pactada, `EN_CURSO` sin devolución
   y su tope de 365 días con el borde exacto al milisegundo, aviso previo de 30 días, contador de purgas
   por tope, idempotencia, fila que deja de cumplir entre lectura y escritura, firma sin cédula, recientes,
-  lotes).
+  lotes y orden por el reloj real `COALESCE(returnedAt, returnDate)`, no por la fecha pactada).
 - **Respuesta del cron:** contadores (`pendientesIniciales`, `procesadas`, `purgadas`, `purgadasPorTope`,
   `restantes`, `pasadas`, `completada`), el aviso previo (`avisoTope` y `muestraAviso`) y `muestra` con
   **hasta 5 códigos**. `purgadasPorTope` separa las fotos que solo cayó el tope de 365 días, y el cron

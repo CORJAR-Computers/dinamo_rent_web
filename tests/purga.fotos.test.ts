@@ -748,6 +748,46 @@ describe("GET /api/cron/purgar-fotos — idempotencia y lotes", () => {
     expect(store.reservations.filter((fila) => sinFotos(fila))).toHaveLength(2);
   });
 
+  it("ordena el lote por el reloj real, no por la fecha pactada", async () => {
+    // Devuelta hace 200 días, con fecha pactada de hace 30: por el reloj ya toca
+    // purgarla, pero ordenar por `returnDate` la dejaría al final de la cola.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-DEVUELTA-PRONTO",
+        returnDate: hace(30),
+        returnedAt: hace(200),
+      }),
+      reserva({
+        ...FOTOS,
+        code: "DIN-PACTADA-VIEJA",
+        returnDate: hace(120),
+        returnedAt: null,
+      }),
+    );
+
+    const { body } = await correr("?dryRun=true&lote=1");
+
+    // 200 días de reloj van antes que 120, aunque su fecha pactada sea más nueva.
+    expect(body.muestra).toEqual(["DIN-DEVUELTA-PRONTO"]);
+  });
+
+  it("mezcla las dos mitades del reloj al cortar el lote", async () => {
+    // Dos con devolución reportada y dos sin ella. Del reloj más antiguo al más
+    // nuevo: 300, 200, 150, 120. El lote de 2 tiene que salir de las dos
+    // consultas, no de una sola.
+    store.reservations.push(
+      reserva({ ...FOTOS, code: "DIN-R-200", returnDate: hace(30), returnedAt: hace(200) }),
+      reserva({ ...FOTOS, code: "DIN-SIN-120", returnDate: hace(120), returnedAt: null }),
+      reserva({ ...FOTOS, code: "DIN-SIN-300", returnDate: hace(300), returnedAt: null }),
+      reserva({ ...FOTOS, code: "DIN-R-150", returnDate: hace(60), returnedAt: hace(150) }),
+    );
+
+    const { body } = await correr("?dryRun=true&lote=2");
+
+    expect(body.muestra).toEqual(["DIN-SIN-300", "DIN-R-200"]);
+  });
+
   it("lee como mucho el lote pedido, en orden de devolución más antigua", async () => {
     store.reservations.push(
       reserva({ ...FOTOS, returnDate: hace(200) }),
