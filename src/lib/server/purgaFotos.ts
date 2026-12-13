@@ -1,4 +1,4 @@
-import type { PrismaClient } from "#generated/client.js";
+import type { Prisma, PrismaClient } from "#generated/client.js";
 
 /**
  * Purga por antigüedad de las fotos del expediente
@@ -38,20 +38,25 @@ export function corteDeRetencion(ahora: Date = new Date()): Date {
  * condición sobre `NULL` no casa, así que cada rama se decide sola:
  *  - `returnedAt <= corte` nunca casa con `returnedAt` nulo;
  *  - `returnedAt = NULL AND returnDate <= corte` solo aplica a las filas sin
- *    devolución reportada.
+ *    devolución reportada, y **salta las que siguen `EN_CURSO`**: el coche no
+ *    ha vuelto, así que la foto es la única forma de saber quién lo tiene.
+ *
+ * La exclusión de `EN_CURSO` solo vale mientras no haya devolución reportada: en
+ * cuanto el ERP escribe `returnedAt`, el reloj real manda y la fila se purga
+ * aunque el estado se quede atrás.
  *
  * `not: ""` excluye a la vez `NULL` y la cadena vacía: en SQL `col <> ''` no
  * casa con `NULL`, y una cadena vacía no es una imagen. Así una fila a medio
  * migrar (columna vacía, sin foto) no se cuenta como pendiente ni se reescribe
  * en cada pasada.
  */
-export function wherePurgable(corte: Date) {
+export function wherePurgable(corte: Date): Prisma.ReservationWhereInput {
   return {
     AND: [
       {
         OR: [
           { returnedAt: { lte: corte } },
-          { returnedAt: null, returnDate: { lte: corte } },
+          { returnedAt: null, returnDate: { lte: corte }, status: { not: "EN_CURSO" } },
         ],
       },
       {

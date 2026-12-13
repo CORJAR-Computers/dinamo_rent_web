@@ -251,6 +251,64 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
   });
 
+  it("no purga una reserva EN_CURSO sin devolución reportada", async () => {
+    // El coche no ha vuelto: la fecha pactada ya pasó hace 150 días, pero la
+    // foto es la única forma de saber quién lo tiene. Se queda.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-EN-CURSO",
+        status: "EN_CURSO",
+        returnDate: hace(150),
+        returnedAt: null,
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.pendientesIniciales).toBe(0);
+    expect(body.purgadas).toBe(0);
+    expect(escrituras.reservation).toBe(0);
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+    expect(store.reservations[0].signatureDataUrl).toBe(FOTOS.signatureDataUrl);
+  });
+
+  it("purga una reserva EN_CURSO si el ERP ya reportó la devolución", async () => {
+    // El estado se quedó atrás, pero la devolución es un hecho: manda el reloj
+    // real, así que la retención de 90 días ya se cumplió.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-CERRADA-TARDE",
+        status: "EN_CURSO",
+        returnDate: hace(200),
+        returnedAt: hace(120),
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.purgadas).toBe(1);
+    expect(body.muestra).toEqual(["DIN-CERRADA-TARDE"]);
+    expect(sinFotos(store.reservations[0])).toBe(true);
+  });
+
+  it("la exclusión de EN_CURSO no frena al resto de estados", async () => {
+    // Misma antigüedad, distinto estado: solo se saltan las que siguen en curso.
+    store.reservations.push(
+      reserva({ ...FOTOS, code: "DIN-EN-CURSO", status: "EN_CURSO", returnDate: hace(150) }),
+      reserva({ ...FOTOS, code: "DIN-FINALIZADA", status: "FINALIZADA", returnDate: hace(150) }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.pendientesIniciales).toBe(1);
+    expect(body.purgadas).toBe(1);
+    expect(body.muestra).toEqual(["DIN-FINALIZADA"]);
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+    expect(sinFotos(store.reservations[1])).toBe(true);
+  });
+
   it("cae a la fecha pactada cuando no hay devolución real", async () => {
     // `returnedAt` nulo: manda `returnDate`, como antes de existir la devolución
     // real. Es el caso de las canceladas y de las que nunca volvieron.
