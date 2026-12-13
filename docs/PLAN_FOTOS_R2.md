@@ -399,6 +399,11 @@ la devolución real que reporta el ERP cuando existe y la fecha pactada cuando e
 foto del documento es la única forma de saber quién lo tiene. En cuanto el ERP escribe `returnedAt`, el
 reloj real manda y la fila se purga aunque el estado se quede atrás.
 
+Esa excepción tiene tope: **a los 365 días de la fecha pactada se purga igual**, aunque siga `EN_CURSO`.
+Es la red de seguridad contra una reserva que nunca se cierra en el ERP; sin ella, las fotos se
+quedarían para siempre. El tope se deriva del mismo corte de 90 días (275 días más), así que una
+corrida usa un solo reloj.
+
 Lo que cambia es el orden: primero se borran los objetos en R2 y después se anulan las columnas. Si el
 borrado falla, la fila se queda como está y se reintenta. El script previsto para la Fase 6,
 `scripts/purgar-fotos-expediente.mjs` (todavía no está en este árbol), conserva su contrato: simulación
@@ -492,8 +497,9 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
   (100 por defecto, 500 máximo) y con presupuesto de 25 s; lo que no cabe se retoma en la corrida siguiente. Corre **una vez
   cada 24 h** (06:00 UTC), la misma cadencia que Evertec exige para la sonda P2P, así que la retención
   efectiva es de 90 a 91 días: la fila se purga en la primera ejecución posterior al corte. Cubierta por
-  `tests/purga.fotos.test.ts` (24 tests: borde, devolución real y fecha pactada, `EN_CURSO` sin devolución,
-  idempotencia, fila que deja de cumplir entre lectura y escritura, firma sin cédula, recientes, lotes).
+  `tests/purga.fotos.test.ts` (28 tests: borde, devolución real y fecha pactada, `EN_CURSO` sin devolución
+  y su tope de 365 días, idempotencia, fila que deja de cumplir entre lectura y escritura, firma sin
+  cédula, recientes, lotes).
 - **Respuesta del cron:** contadores (`pendientesIniciales`, `procesadas`, `purgadas`, `restantes`,
   `pasadas`, `completada`) y `muestra` con **hasta 5 códigos**. No devuelve la lista completa: el código
   de reserva es la credencial pública del comprobante y una corrida de 10.000 filas repartiría 10.000
@@ -502,7 +508,8 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
   `returnDate` (la devolución prevista) cuando es nulo. Es `COALESCE(returnedAt, returnDate)` en
   `wherePurgable` (`src/lib/server/purgaFotos.ts`): una devolución tardía cuenta desde su devolución
   real y una reserva sin devolución reportada o cancelada, desde su fecha pactada. Se salta `EN_CURSO`
-  sin devolución: el coche sigue fuera y la foto es la identificación del conductor. El contrato del
+  sin devolución hasta el tope: el coche sigue fuera y la foto es la identificación del conductor. A los
+  365 días de la fecha pactada se purga igual, para no retenerla para siempre. El contrato del
   ERP no cambia: la purga solo escribe `NULL` en columnas que el feed ya pide.
 - **Medición del expediente:** `tests/pii.fotos.cifrado.test.ts` mide una reserva con las tres fotos a
   2 MB: 6,00 MB en claro → 8,00 MB cifrados (+33,3 %), ~23 ms de cifrado y ~69 ms de ida y vuelta del

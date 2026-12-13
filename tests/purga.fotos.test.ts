@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DIAS_RETENCION_FOTOS,
+  DIAS_RETENCION_MAXIMA,
   corteDeRetencion,
+  corteDelTope,
+  wherePurgable,
 } from "../src/lib/server/purgaFotos.js";
 import { crearPrismaFalso, type Fila } from "./helpers/fakePrisma.js";
 
@@ -309,6 +312,56 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(sinFotos(store.reservations[1])).toBe(true);
   });
 
+  it("purga una EN_CURSO sin devolución cuando la fecha pactada pasa de 365 días", async () => {
+    // Red de seguridad: una reserva que nunca se cierra no guarda la foto para
+    // siempre. A los 365 días de la fecha pactada se purga aunque siga EN_CURSO.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-EN-CURSO-VIEJA",
+        status: "EN_CURSO",
+        returnDate: hace(DIAS_RETENCION_MAXIMA + 1),
+        returnedAt: null,
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.pendientesIniciales).toBe(1);
+    expect(body.purgadas).toBe(1);
+    expect(body.muestra).toEqual(["DIN-EN-CURSO-VIEJA"]);
+    expect(sinFotos(store.reservations[0])).toBe(true);
+  });
+
+  it("protege la EN_CURSO sin devolución hasta el tope de 365 días", async () => {
+    // 364 días: aún no llega al tope, así que sigue la regla de EN_CURSO y la
+    // foto se queda.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-EN-CURSO-TOPE",
+        status: "EN_CURSO",
+        returnDate: hace(DIAS_RETENCION_MAXIMA - 1),
+        returnedAt: null,
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.pendientesIniciales).toBe(0);
+    expect(body.purgadas).toBe(0);
+    expect(escrituras.reservation).toBe(0);
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+    expect(store.reservations[0].signatureDataUrl).toBe(FOTOS.signatureDataUrl);
+  });
+
+  it("el tope son exactamente 365 días antes de la devolución pactada", () => {
+    // 90 días de corte más 275 de diferencia hasta el tope = 365 días.
+    expect(
+      corteDelTope(corteDeRetencion(new Date("2026-06-01T00:00:00.000Z"))).toISOString(),
+    ).toBe("2025-06-01T00:00:00.000Z");
+  });
+
   it("cae a la fecha pactada cuando no hay devolución real", async () => {
     // `returnedAt` nulo: manda `returnDate`, como antes de existir la devolución
     // real. Es el caso de las canceladas y de las que nunca volvieron.
@@ -347,6 +400,29 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
     expect(store.reservations[0].licensePhotoUrl).toBe(FOTOS.licensePhotoUrl);
     expect(store.reservations[0].signatureDataUrl).toBe(FOTOS.signatureDataUrl);
+  });
+
+  it("el updateMany repite el where del reloj, no solo la lista de ids leídos", async () => {
+    // El `where` de la escritura es el de la lectura más los ids. Si alguien
+    // dejara solo `{ id: { in: … } }`, la ventana entre leer y escribir
+    // arrasaría filas que ya no cumplen: una devolución recién reportada o una
+    // reserva que volvió a `EN_CURSO`. Este test avisa de esa pérdida aunque la
+    // fila de prueba no cambie de estado.
+    store.reservations.push(reserva({ ...FOTOS, code: "DIN-LEIDA" }));
+    const escritura = vi.spyOn(crudo.reservation, "updateMany");
+
+    const { body } = await correr();
+
+    expect(body.purgadas).toBe(1);
+    expect(escritura).toHaveBeenCalledTimes(1);
+    const { where } = escritura.mock.calls[0][0] as { where: unknown };
+    // El reloj (`COALESCE(returnedAt, returnDate)` con la exclusión de
+    // `EN_CURSO`) y el filtro de foto no vacía tienen que estar en la escritura,
+    // no solo en la lectura.
+    expect(where).toEqual({
+      id: { in: ["res_1"] },
+      ...wherePurgable(new Date(body.corte)),
+    });
   });
 
   it("respeta el borde de los 90 días", async () => {

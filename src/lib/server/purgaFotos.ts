@@ -15,10 +15,17 @@ import type { Prisma, PrismaClient } from "#generated/client.js";
  * 90 días desde su devolución real, y una reserva sin devolución reportada
  * (o cancelada) sigue purgándose por su fecha pactada.
  *
+ * Tope de seguridad: una reserva que sigue `EN_CURSO` sin devolución reportada
+ * no se purga a los 90 días, pero tampoco se guarda para siempre. A los 365 días
+ * de su fecha pactada se purga igual: es una red contra una reserva que nunca se
+ * cerró en el ERP.
+ *
  * La purga usa `dbSinPii`: no hay nada que descifrar, solo escribir `NULL`.
  */
 
 export const DIAS_RETENCION_FOTOS = 90;
+/** Tope de retención de una `EN_CURSO` sin devolución reportada. */
+export const DIAS_RETENCION_MAXIMA = 365;
 export const LOTE_PURGA_DEFECTO = 100;
 export const LOTE_PURGA_MAXIMO = 500;
 
@@ -27,6 +34,19 @@ const DIA_MS = 24 * 60 * 60 * 1000;
 /** Fecha de corte: todo lo devuelto antes de esta fecha ya superó la retención. */
 export function corteDeRetencion(ahora: Date = new Date()): Date {
   return new Date(ahora.getTime() - DIAS_RETENCION_FOTOS * DIA_MS);
+}
+
+/**
+ * Fecha de corte del tope: 365 días desde la fecha pactada.
+ *
+ * Se deriva del corte de retención (90 días) en lugar de mirar el reloj otra
+ * vez: son los 275 días que faltan hasta el tope. Así una corrida usa un solo
+ * reloj y la condición es exacta también en pruebas.
+ */
+export function corteDelTope(corte: Date): Date {
+  return new Date(
+    corte.getTime() - (DIAS_RETENCION_MAXIMA - DIAS_RETENCION_FOTOS) * DIA_MS,
+  );
 }
 
 /**
@@ -45,18 +65,26 @@ export function corteDeRetencion(ahora: Date = new Date()): Date {
  * cuanto el ERP escribe `returnedAt`, el reloj real manda y la fila se purga
  * aunque el estado se quede atrás.
  *
+ * Tope de seguridad: una `EN_CURSO` sin devolución reportada se purga igual si
+ * su fecha pactada superó `tope` (365 días). Sin él, una reserva que nunca se
+ * cierra guardaría las fotos para siempre. Es la tercera rama del `OR`.
+ *
  * `not: ""` excluye a la vez `NULL` y la cadena vacía: en SQL `col <> ''` no
  * casa con `NULL`, y una cadena vacía no es una imagen. Así una fila a medio
  * migrar (columna vacía, sin foto) no se cuenta como pendiente ni se reescribe
  * en cada pasada.
  */
-export function wherePurgable(corte: Date): Prisma.ReservationWhereInput {
+export function wherePurgable(
+  corte: Date,
+  tope: Date = corteDelTope(corte),
+): Prisma.ReservationWhereInput {
   return {
     AND: [
       {
         OR: [
           { returnedAt: { lte: corte } },
           { returnedAt: null, returnDate: { lte: corte }, status: { not: "EN_CURSO" } },
+          { returnedAt: null, returnDate: { lte: tope } },
         ],
       },
       {
