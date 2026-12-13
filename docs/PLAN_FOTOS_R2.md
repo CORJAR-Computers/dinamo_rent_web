@@ -488,8 +488,8 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
   (100 por defecto, 500 máximo) y con presupuesto de 25 s; lo que no cabe se retoma en la corrida siguiente. Corre **una vez
   cada 24 h** (06:00 UTC), la misma cadencia que Evertec exige para la sonda P2P, así que la retención
   efectiva es de 90 a 91 días: la fila se purga en la primera ejecución posterior al corte. Cubierta por
-  `tests/purga.fotos.test.ts` (20 tests: borde, devolución real y fecha pactada, idempotencia, firma
-  sin cédula, recientes, lotes).
+  `tests/purga.fotos.test.ts` (21 tests: borde, devolución real y fecha pactada, idempotencia, fila que
+  deja de cumplir entre lectura y escritura, firma sin cédula, recientes, lotes).
 - **Respuesta del cron:** contadores (`pendientesIniciales`, `procesadas`, `purgadas`, `restantes`,
   `pasadas`, `completada`) y `muestra` con **hasta 5 códigos**. No devuelve la lista completa: el código
   de reserva es la credencial pública del comprobante y una corrida de 10.000 filas repartiría 10.000

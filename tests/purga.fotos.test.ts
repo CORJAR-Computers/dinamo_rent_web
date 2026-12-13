@@ -265,6 +265,32 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(sinFotos(store.reservations[0])).toBe(true);
   });
 
+  it("no purga una fila que dejó de cumplir entre la lectura y la escritura", async () => {
+    // El `updateMany` repite el `where` de la lectura. Si esa condición se
+    // perdiera, bastaría con los ids leídos para arrasar filas que ya no tocan:
+    // aquí el ERP reporta una devolución reciente justo después de leer el lote.
+    store.reservations.push(
+      reserva({ ...FOTOS, code: "DIN-CAMBIA", returnDate: hace(200), returnedAt: null }),
+    );
+    const leerLote = crudo.reservation.findMany;
+    vi.spyOn(crudo.reservation, "findMany").mockImplementation(async (args: unknown) => {
+      const filas = await leerLote(args as never);
+      // Entre la lectura y la escritura: devuelta hace 10 días, dentro de retención.
+      store.reservations[0].returnedAt = hace(10);
+      return filas;
+    });
+
+    const { body } = await correr();
+
+    // Se leyó una fila, pero al escribir ya no cumplía: no se toca.
+    expect(body.procesadas).toBe(1);
+    expect(body.purgadas).toBe(0);
+    expect(body.restantes).toBe(1);
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+    expect(store.reservations[0].licensePhotoUrl).toBe(FOTOS.licensePhotoUrl);
+    expect(store.reservations[0].signatureDataUrl).toBe(FOTOS.signatureDataUrl);
+  });
+
   it("respeta el borde de los 90 días", async () => {
     // 91 días: ya fuera de retención. 89 días: aún dentro.
     store.reservations.push(
