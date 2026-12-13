@@ -83,6 +83,8 @@ describePg('purga de fotos — Postgres real', () => {
     returnDate: Date;
     /** Estado del enum de Prisma; por defecto `PENDIENTE`. */
     status?: 'EN_CURSO' | 'PENDIENTE' | 'FINALIZADA' | 'CANCELADA';
+    /** Devolución real reportada por el ERP; nula = todavía no volvió. */
+    returnedAt?: Date | null;
     docPhotoUrl?: string | null;
     licensePhotoUrl?: string | null;
     signatureDataUrl?: string | null;
@@ -94,17 +96,18 @@ describePg('purga de fotos — Postgres real', () => {
       `INSERT INTO reservations
         (id, code, "vehicleId", "customerName", "customerLastname",
          "customerEmail", "customerPhone", "customerIdNumber",
-         "pickupDate", "returnDate", days, "baseAmount", "totalAmount",
+         "pickupDate", "returnDate", "returnedAt", days, "baseAmount", "totalAmount",
          "docPhotoUrl", "licensePhotoUrl", "signatureDataUrl", status, "createdAt", "updatedAt")
        VALUES ($1,$2,'veh_purga','Ana','Pérez',
          'ana@example.com','3001234567','1020304050',
-         $3,$4,3,450000,450000,
-         $5,$6,$7, $8::"ReservationStatus", now(), now())`,
+         $3,$4,$5,3,450000,450000,
+         $6,$7,$8, $9::"ReservationStatus", now(), now())`,
       [
         `res_purga_${ordinal}`,
         code,
         sinZona(new Date(opciones.returnDate.getTime() - 3 * DIA_MS)),
         sinZona(opciones.returnDate),
+        opciones.returnedAt ? sinZona(opciones.returnedAt) : null,
         opciones.docPhotoUrl ?? null,
         opciones.licensePhotoUrl ?? null,
         opciones.signatureDataUrl ?? null,
@@ -396,6 +399,43 @@ describePg('purga de fotos — Postgres real', () => {
       expect(fila.licensePhotoUrl, code).toBeNull();
       expect(fila.signatureDataUrl, code).toBeNull();
     }
+  });
+
+  it('ordena por el reloj real cuando hay devolución reportada y filas sin ella', async () => {
+    const devueltaTarde = await crearReserva({
+      returnDate: new Date(CORTE.getTime() - 200 * DIA_MS),
+      returnedAt: new Date(CORTE.getTime() - 1 * DIA_MS),
+      docPhotoUrl: FOTO,
+      licensePhotoUrl: FOTO,
+      signatureDataUrl: FOTO,
+    });
+    const sinDevolucionReciente = await crearReserva({
+      returnDate: new Date(CORTE.getTime() - 5 * DIA_MS),
+      docPhotoUrl: FOTO,
+      licensePhotoUrl: FOTO,
+      signatureDataUrl: FOTO,
+    });
+    const sinDevolucionAntigua = await crearReserva({
+      returnDate: new Date(CORTE.getTime() - 100 * DIA_MS),
+      docPhotoUrl: FOTO,
+      licensePhotoUrl: FOTO,
+      signatureDataUrl: FOTO,
+    });
+
+    const primera = await purgarFotosLote(base!, { corte: CORTE, lote: 2, aplicar: true });
+
+    expect(primera.pendientesAntes).toBe(3);
+    // Reloj: −100 días (sin devolución), −5 días (sin devolución), −1 día
+    // (devuelta tarde). El orden por `returnDate` habría dado la tarde primero.
+    expect(primera.codigos).toEqual([sinDevolucionAntigua, sinDevolucionReciente]);
+    expect(primera.purgadas).toBe(2);
+    expect(primera.restantes).toBe(1);
+    expect((await leer(devueltaTarde)).docPhotoUrl).toBe(FOTO);
+
+    const segunda = await purgarFotosLote(base!, { corte: CORTE, lote: 2, aplicar: true });
+    expect(segunda.codigos).toEqual([devueltaTarde]);
+    expect(segunda.purgadas).toBe(1);
+    expect((await leer(devueltaTarde)).docPhotoUrl).toBeNull();
   });
 
   it('drena por lotes con updateMany, del más antiguo al más reciente', async () => {

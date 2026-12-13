@@ -152,22 +152,48 @@ function omitir(fila: Fila, omit: Fila | undefined): Fila {
 }
 
 /**
- * Ordena por uno o varios campos, como Prisma (objeto o lista de objetos). El
- * respaldo `?pending=true` desempata por `id` además de `createdAt`.
+ * Ordena por uno o varios campos, como Prisma (objeto o lista de objetos), con
+ * la forma corta (`"asc"`) o larga (`{ sort, nulls }`). El respaldo
+ * `?pending=true` desempata por `id` además de `createdAt`.
+ *
+ * Los nulos siguen la regla de Postgres cuando no se pide otra: último al
+ * ascendente y primero al descendente.
  */
 function ordenar(filas: Fila[], orderBy: unknown): Fila[] {
   if (!orderBy) return filas;
   const criterios = Array.isArray(orderBy) ? orderBy : [orderBy];
-  const entradas: Array<[string, unknown]> = [];
+  const entradas: Array<[
+    string,
+    "asc" | "desc",
+    "first" | "last" | undefined,
+  ]> = [];
   for (const criterio of criterios) {
-    for (const entrada of Object.entries(criterio as Fila)) entradas.push(entrada);
+    for (const [campo, valor] of Object.entries(criterio as Fila)) {
+      if (typeof valor === "string") {
+        entradas.push([campo, valor === "desc" ? "desc" : "asc", undefined]);
+        continue;
+      }
+      const opciones = (valor ?? {}) as { sort?: string; nulls?: string };
+      entradas.push([
+        campo,
+        opciones.sort === "desc" ? "desc" : "asc",
+        opciones.nulls === "first" ? "first" : opciones.nulls === "last" ? "last" : undefined,
+      ]);
+    }
   }
   if (entradas.length === 0) {
     throw new Error("[fake prisma] orderBy vacío");
   }
 
   return [...filas].sort((a, b) => {
-    for (const [campo, direccion] of entradas) {
+    for (const [campo, direccion, nulos] of entradas) {
+      const vacioA = a[campo] === null || a[campo] === undefined;
+      const vacioB = b[campo] === null || b[campo] === undefined;
+      if (vacioA || vacioB) {
+        if (vacioA && vacioB) continue;
+        const alFinal = nulos ? nulos === "last" : direccion === "asc";
+        return vacioA === alFinal ? 1 : -1;
+      }
       const d = distancia(a[campo], b[campo]) ?? 0;
       if (d !== 0) return direccion === "desc" ? -d : d;
     }
