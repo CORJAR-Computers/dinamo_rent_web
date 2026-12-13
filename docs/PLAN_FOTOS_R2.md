@@ -501,12 +501,13 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
   (100 por defecto, 500 máximo) y con presupuesto de 25 s; lo que no cabe se retoma en la corrida siguiente. Corre **una vez
   cada 24 h** (06:00 UTC), la misma cadencia que Evertec exige para la sonda P2P, así que la retención
   efectiva es de 90 a 91 días: la fila se purga en la primera ejecución posterior al corte. Cubierta por
-  `tests/purga.fotos.test.ts` (31 tests: borde, devolución real y fecha pactada, `EN_CURSO` sin devolución
-  y su tope de 365 días, aviso previo de 30 días, idempotencia, fila que deja de cumplir entre lectura y
-  escritura, firma sin cédula, recientes, lotes).
-- **Respuesta del cron:** contadores (`pendientesIniciales`, `procesadas`, `purgadas`, `restantes`,
-  `pasadas`, `completada`), el aviso previo (`avisoTope` y `muestraAviso`) y `muestra` con **hasta 5
-  códigos**. No devuelve la lista completa: el código
+  `tests/purga.fotos.test.ts` (33 tests: borde, devolución real y fecha pactada, `EN_CURSO` sin devolución
+  y su tope de 365 días, aviso previo de 30 días, contador de purgas por tope, idempotencia, fila que deja
+  de cumplir entre lectura y escritura, firma sin cédula, recientes, lotes).
+- **Respuesta del cron:** contadores (`pendientesIniciales`, `procesadas`, `purgadas`, `purgadasPorTope`,
+  `restantes`, `pasadas`, `completada`), el aviso previo (`avisoTope` y `muestraAviso`) y `muestra` con
+  **hasta 5 códigos**. `purgadasPorTope` separa las fotos que solo cayó el tope de 365 días, y el cron
+  deja una línea de aviso cuando no es cero. No devuelve la lista completa: el código
   de reserva es la credencial pública del comprobante y una corrida de 10.000 filas repartiría 10.000
   llaves en el JSON. Para diagnosticar bastan los contadores y unos pocos códigos.
 - **Corte:** `returnedAt` (la devolución real que reporta el ERP en `POST /api/sync`) cuando existe, y

@@ -85,6 +85,7 @@ export const GET: RequestHandler = async ({ request, url }) => {
     let pendientesIniciales = 0;
     let procesadas = 0;
     let purgadas = 0;
+    let purgadasPorTope = 0;
     let restantes = 0;
     const muestra: string[] = [];
 
@@ -106,6 +107,7 @@ export const GET: RequestHandler = async ({ request, url }) => {
       pasadas += 1;
       procesadas += paso.procesadas;
       purgadas += paso.purgadas;
+      purgadasPorTope += paso.purgadasPorTope;
       if (muestra.length < MAX_MUESTRA) {
         muestra.push(...paso.codigos.slice(0, MAX_MUESTRA - muestra.length));
       }
@@ -115,6 +117,12 @@ export const GET: RequestHandler = async ({ request, url }) => {
       // refleja la cola completa. En real se sigue hasta vaciar o agotar.
       if (dryRun || restantes === 0 || paso.purgadas === 0) break;
       if (Date.now() > limite) break;
+    }
+
+    if (purgadasPorTope > 0) {
+      console.warn(
+        `[Cronjob Purga Fotos] ${purgadasPorTope} reserva(s) EN_CURSO sin devolución perdieron las fotos por el tope de ${DIAS_RETENCION_MAXIMA} días: el coche puede seguir fuera.`,
+      );
     }
 
     if (!dryRun && restantes > 0) {
@@ -134,6 +142,8 @@ export const GET: RequestHandler = async ({ request, url }) => {
       pendientesIniciales,
       procesadas,
       purgadas,
+      /** De las purgadas, las que solo cayeron por el tope de 365 días. */
+      purgadasPorTope,
       restantes,
       completada: restantes === 0,
       /** Muestra, no listado: ver `MAX_MUESTRA`. */

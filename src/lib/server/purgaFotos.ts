@@ -187,6 +187,12 @@ export type ResultadoPurgaLote = {
   procesadas: number;
   /** Filas realmente puestas a `NULL` (0 en simulación). */
   purgadas: number;
+  /**
+   * De las purgadas, cuántas solo caían por el tope: `EN_CURSO` sin devolución
+   * reportada. Es la foto de un coche que puede seguir fuera, así que se cuenta
+   * aparte para que el cron lo diga.
+   */
+  purgadasPorTope: number;
   /** Pendientes que quedan después de este lote. */
   restantes: number;
   codigos: string[];
@@ -216,10 +222,16 @@ export async function purgarFotosLote(
     where,
     orderBy: [{ returnDate: "asc" }, { id: "asc" }],
     take: lote,
-    select: { id: true, code: true },
+    select: { id: true, code: true, status: true, returnedAt: true },
   });
 
+  // Las que sin el tope seguirían guardadas: el coche no ha vuelto.
+  const soloPorTope = filas.filter(
+    (fila) => fila.returnedAt === null && fila.status === "EN_CURSO",
+  ).length;
+
   let purgadas = 0;
+  let purgadasPorTope = 0;
   if (aplicar && filas.length > 0) {
     const resultado = await prisma.reservation.updateMany({
       where: { id: { in: filas.map((fila) => fila.id) }, ...where },
@@ -230,6 +242,10 @@ export async function purgarFotosLote(
       },
     });
     purgadas = resultado.count;
+    // Si la escritura tocó menos filas de las leídas, alguna cambió entre la
+    // lectura y la escritura: no se le puede atribuir el tope con seguridad.
+    // Se acota al número realmente escrito.
+    purgadasPorTope = resultado.count === 0 ? 0 : Math.min(soloPorTope, resultado.count);
   }
 
   return {
@@ -239,6 +255,7 @@ export async function purgarFotosLote(
     pendientesAntes,
     procesadas: filas.length,
     purgadas,
+    purgadasPorTope,
     restantes: Math.max(0, pendientesAntes - purgadas),
     codigos: filas.map((fila) => fila.code),
   };

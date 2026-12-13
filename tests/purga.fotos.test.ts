@@ -63,6 +63,7 @@ type Respuesta = {
   pendientesIniciales: number;
   procesadas: number;
   purgadas: number;
+  purgadasPorTope: number;
   restantes: number;
   completada: boolean;
   muestra: string[];
@@ -333,6 +334,55 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(body.purgadas).toBe(1);
     expect(body.muestra).toEqual(["DIN-EN-CURSO-VIEJA"]);
     expect(sinFotos(store.reservations[0])).toBe(true);
+  });
+
+  it("cuenta aparte las fotos que se llevó el tope", async () => {
+    // Una por el tope y otra por los 90 días: el contador solo marca la primera.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-EN-CURSO-VIEJA",
+        status: "EN_CURSO",
+        returnDate: hace(366),
+        returnedAt: null,
+      }),
+      reserva({
+        ...FOTOS,
+        code: "DIN-CERRADA-VIEJA",
+        status: "FINALIZADA",
+        returnDate: hace(366),
+        returnedAt: null,
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.purgadas).toBe(2);
+    expect(body.purgadasPorTope).toBe(1);
+    expect(sinFotos(store.reservations[0])).toBe(true);
+    expect(sinFotos(store.reservations[1])).toBe(true);
+  });
+
+  it("deja el contador del tope a cero en simulación y en la purga normal", async () => {
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-EN-CURSO-VIEJA",
+        status: "EN_CURSO",
+        returnDate: hace(366),
+        returnedAt: null,
+      }),
+    );
+
+    const simulacion = await correr("?dryRun=true");
+    expect(simulacion.body.purgadasPorTope).toBe(0);
+
+    // Con devolución reportada manda el reloj real, no el tope.
+    store.reservations[0].returnedAt = hace(120);
+    const real = await correr();
+
+    expect(real.body.purgadas).toBe(1);
+    expect(real.body.purgadasPorTope).toBe(0);
   });
 
   it("protege la EN_CURSO sin devolución hasta el tope de 365 días", async () => {
