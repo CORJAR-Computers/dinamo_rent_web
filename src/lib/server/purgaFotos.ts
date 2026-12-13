@@ -202,6 +202,7 @@ export type ResultadoPurgaLote = {
 const CAMPOS_LOTE = {
   id: true,
   code: true,
+  status: true,
   returnDate: true,
   returnedAt: true,
 } as const;
@@ -209,6 +210,7 @@ const CAMPOS_LOTE = {
 type FilaLote = {
   id: string;
   code: string;
+  status: string;
   returnDate: Date;
   returnedAt: Date | null;
 };
