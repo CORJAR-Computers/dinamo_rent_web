@@ -55,24 +55,24 @@ elige §2.2, la aprobación explícita de su contrapartida de seguridad.
 
 | Hecho | Evidencia |
 |---|---|
-| Las tres columnas son `TEXT` sin límite, así que cambiar su contenido no necesita migración de esquema | `prisma/schema.prisma:220-222`; la migración solo crea dos (`prisma/migrations/20261201120000_reservations_doc_photo_columns/migration.sql:9-10`): `signatureDataUrl` no tiene migración propia y llegó por otra vía |
-| La escritura valida el data URL y guarda el string tal cual en la reserva | `src/routes/api/reservations/+server.ts:191-194` (validación), `:382-384` (escritura) |
+| Las tres columnas son `TEXT` sin límite, así que cambiar su contenido no necesita migración de esquema | `prisma/schema.prisma:224-226`; la migración solo crea dos (`prisma/migrations/20261201120000_reservations_doc_photo_columns/migration.sql:9-10`): `signatureDataUrl` no tiene migración propia y llegó por otra vía |
+| La escritura valida el data URL y guarda el string tal cual en la reserva | `src/routes/api/reservations/+server.ts:191-194` (validación), `:384-386` (escritura) |
 | El tope real es 2 000 000 caracteres de data URL; existe decodificador a bytes con comprobación de firma | `src/lib/server/imageData.ts:25`, `:117`, `:160` |
-| `?code=` pide a propósito las tres columnas | `src/routes/api/sync/+server.ts:64-79` (fotos en `:76-78`) |
+| `?code=` pide a propósito las tres columnas | `src/routes/api/sync/+server.ts:93-95` (el `select` de la búsqueda por código) |
 | `events` las pide igual, con `limit` por defecto 100 y máximo 500 | `src/routes/api/sync/events/+server.ts:22-23`, `:90-92` |
-| `?pending=true` trae la fila entera con `include` (fotos incluidas), `limit` por defecto 50 | `src/routes/api/sync/+server.ts:21-22`, `:119-124` |
+| `?pending=true` trae la fila entera con `include` (fotos incluidas), `limit` por defecto 50 | `src/routes/api/sync/+server.ts:125-149` (`limit` y `include`) |
 | El panel **no** muestra el expediente: los listados omiten las tres columnas | `src/routes/api/admin/reservations/+server.ts:17`; `src/routes/admin/reservas/+page.server.ts:11` |
-| Las fotos están dentro de la lista de PII y por eso se cifran al escribir | `src/lib/server/pii.ts:69-73`, `:94-104` (en `:103` se expanden), `:237` |
-| El backfill de fotos es una pasada propia, en lotes de 5 | `src/routes/api/admin/pii/cifrar/+server.ts:44`, `:114`, `:118` |
-| Sin `PII_KEY` en producción el cifrado falla cerrado | `src/lib/server/pii.ts:122-127` |
+| Las fotos están dentro de la lista de PII y por eso se cifran al escribir | `src/lib/server/pii.ts:69-73`, `:94-104` (en `:103` se expanden), cifrado AES-256-GCM en `:223` |
+| El backfill de fotos es una pasada propia, en lotes de 5 | `src/routes/api/admin/pii/cifrar/+server.ts:47` (`LOTE_IMAGENES`), `:98` (`PENDIENTE_IMAGENES`), `:193` (uso del lote) |
+| Sin `PII_KEY` en producción el cifrado falla cerrado | `src/lib/server/pii.ts:159-171` (`claves()`) |
 | La purga de 90 días está integrada en este árbol y pone las columnas a `NULL` | `src/lib/server/purgaFotos.ts`, `src/routes/api/cron/purgar-fotos/+server.ts`, `vercel.json` (`0 6 * * *`) |
 | La CSP de la app declara `img-src`; hoy no incluye ningún host de almacenamiento | `vite.config.ts:40` |
 | Las variables del corte se comprueban por nombre y no hay ninguna de almacenamiento | `scripts/preflight-env-produccion.mjs:29-40`, `:43-47` |
 
-Nota de árbol: las modificaciones de PR 3 (fotos cifradas) están **sin commitear** en
-`fix/vista-publica-sin-nombres-v2`. Este plan **no las retira**: las fotos siguen en
-`CAMPOS_PII_RESERVA` para que un data URL escrito durante la transición se cifre igual; lo que cambia
-es que un valor `r2:` se salta al cifrar (Fase 2). La pasada de imágenes del backfill se retira solo
+Nota de árbol: el cifrado de las fotos (PR 3) **ya está en `main`**: las tres columnas entran en
+`CAMPOS_PII_RESERVA` a través de `CAMPOS_IMAGENES_RESERVA` (`src/lib/server/pii.ts`). Este plan **no
+las retira**: las fotos siguen en esa lista para que un data URL escrito durante la transición se cifre
+igual; lo que cambia es que un valor `r2:` se salta al cifrar (Fase 2). La pasada de imágenes del backfill se retira solo
 cuando ya no queda ninguna fila sin migrar (Fase 5).
 
 ---
@@ -240,11 +240,11 @@ no es limitante (el límite es 250 MB). **Decisión cerrada**, no queda para la 
 **No se quitan las fotos de `CAMPOS_PII_RESERVA`.** Mientras la escritura a R2 no esté desplegada
 (Fase 4), `/api/reservations` sigue guardando data URLs, y si las fotos salieran de la lista se
 guardarían **en claro** entre esta fase y la siguiente. Se quedan, y `cifrarCampos` de
-`src/lib/server/pii.ts` (`:237`) salta los valores que empiezan por `r2:`; el prefijo se comprueba
+`src/lib/server/pii.ts` (`:281`) salta los valores que empiezan por `r2:`; el prefijo se comprueba
 en línea para no importar `fotoR2.ts` y crear un ciclo con `descifrar()`.
 
 - `src/routes/api/admin/pii/cifrar/+server.ts`: **mantener** la pasada de imágenes (`LOTE_IMAGENES`
-  en `:44`, `CAMPOS_IMAGENES` en `:118`) y añadir a `PENDIENTE_IMAGENES` (`:114`) la exclusión de
+  en `:47`, `CAMPOS_IMAGENES_RESERVA` en `:6`) y añadir a `PENDIENTE_IMAGENES` (`:98`) la exclusión de
   `r2:`, además de la de `enc:v1:`. Sin ese filtro, cada referencia `r2:` seguiría contando como
   pendiente para siempre y el barrido no convergería.
 - Mantener `SIN_FOTOS_EXPEDIENTE` y sus `omit` (`src/lib/server/pii.ts:80-84`): con referencias ya no
@@ -276,7 +276,7 @@ devuelve un data URL cuando la fila ya está migrada.
 
 - `src/routes/api/reservations/+server.ts`: tras `validarImagenDataUrl` (`:191-194`), decodificar con
   `decodificarImagenDataUrl(valor, 2_000_000, campo)` (`src/lib/server/imageData.ts:117`) y subir las
-  tres. En `:382-384` escribir `referenciaR2(clave)`.
+  tres. En `:384-386` escribir `referenciaR2(clave)`.
 - Si una subida falla → **502** y no se crea la reserva (la firma es parte del contrato). Las claves
   que sí se hayan subido se borran best-effort antes de responder; si el borrado también falla, se
   registra la clave (no el contenido) para limpiarla a mano. No basta con limpiar solo el fallo de la
@@ -304,13 +304,14 @@ imágenes del backfill (Fase 2) y `tests/pii.backfill.test.ts` se queda con el b
 
 ### Fase 6 — Purga de 90 días sobre R2
 
-La purga vive en la rama `feat/purga-fotos-expediente`, que además trae la migración de `returnedAt`
-(`prisma/migrations/20261206120000_reservation_returned_at`). No cabe dentro de PR 1, que es
-autónomo sin `returnedAt`. Hoy `purgarFotosLote` en
-`feat/purga-fotos-expediente:src/lib/server/purgaFotos.ts:117`:
+La purga llega a `main` con el PR #125 (rama `feat/pr2-purga`), que añade el corte
+`COALESCE(returnedAt, returnDate)`. La columna ya estaba en `main`
+(`prisma/migrations/20261206120000_reservation_returned_at`), pero `origin/main` todavía corta solo por
+`returnDate`. Hoy `purgarFotosLote` (`src/lib/server/purgaFotos.ts`) usa ese mismo `where` para contar,
+leer el lote y escribir:
 
 - Leer las referencias del lote, `borrarFotos` y **solo si R2 confirma el borrado** poner las columnas
-  a `NULL` (la escritura actual está en `:136`).
+  a `NULL` (la escritura actual es el `updateMany` de `purgarFotosLote`, que repite el `where`).
 - Si el borrado falla, la fila no se purga y se reintenta en la pasada siguiente. Nunca `NULL` con el
   objeto vivo: sería PII huérfana e invisible para la aplicación.
 - Las filas con `data:` o `enc:v1:` (no migradas) se purgan como hoy, sin llamar a R2.
@@ -323,7 +324,7 @@ autónomo sin `returnedAt`. Hoy `purgarFotosLote` en
 ### Fase 7 — Documentación
 
 - `docs/RUNBOOK_FASE_A_SYNC_ERP.md:220` y `:231` (contrato de fotos).
-- `docs/HANDOFF_CERTIFICACION_Y_ESTADO.md:191` (descripción de `Reservation`).
+- `docs/HANDOFF_CERTIFICACION_Y_ESTADO.md:197` (descripción de `Reservation`).
 - `scripts/preflight-env-produccion.mjs` (las variables de §5).
 - Este documento queda como referencia de lo evaluado; **no se marca como ejecutado** porque la decisión fue no hacerlo (§12).
 
@@ -390,14 +391,14 @@ desde el panel sin abrir una sesión de base.
 
 ## 7. Purga de 90 días
 
-La regla no cambia: se borran las tres fotos **90 días después de la devolución** (`returnDate` en
-este árbol; la rama de purga usa `returnedAt` cuando existe), en cualquier estado, también
-`CANCELADA` (`src/lib/server/purgaFotos.ts`).
+La regla no cambia: se borran las tres fotos **90 días después de la devolución**, en cualquier estado,
+también `CANCELADA` (`src/lib/server/purgaFotos.ts`). El reloj es `COALESCE(returnedAt, returnDate)`:
+la devolución real que reporta el ERP cuando existe y la fecha pactada cuando es nula.
 
 Lo que cambia es el orden: primero se borran los objetos en R2 y después se anulan las columnas. Si el
-borrado falla, la fila se queda como está y se reintenta. El script
-(`feat/purga-fotos-expediente:scripts/purgar-fotos-expediente.mjs:30`) conserva su contrato: simulación
-por defecto y `--aplicar` para escribir (`:14` lo documenta, `:30` lo implementa).
+borrado falla, la fila se queda como está y se reintenta. El script previsto para la Fase 6,
+`scripts/purgar-fotos-expediente.mjs` (todavía no está en este árbol), conserva su contrato: simulación
+por defecto y `--aplicar` para escribir.
 
 ---
 
@@ -454,7 +455,7 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
 | Backfill interrumpido a medias | Idempotente y tolerante en lectura; se reanuda donde quedó |
 | Objeto huérfano tras un fallo de escritura | Borrado best-effort; si falla, se cuenta e imprime la clave y el script sale en `1` |
 | Coste inesperado de R2 | Solo escritura y lectura del mostrador; R2 no cobra egreso; se revisa el panel tras la primera semana |
-| Doble implementación con PR 3 | PR 3 se commitea tal cual (cifrado en Postgres). R2 **no lo retira**: añade el salto de `r2:` al cifrado y convive con las filas `enc:v1:` hasta el backfill; los dos backfills no se lanzan en la misma ventana |
+| Doble implementación con PR 3 | PR 3 ya está en `main` (cifrado en Postgres). R2 **no lo retira**: añade el salto de `r2:` al cifrado y convive con las filas `enc:v1:` hasta el backfill; los dos backfills no se lanzan en la misma ventana |
 | CSP rota si algún día se pintan fotos en el panel | No se pintan hoy; si se hace, añadir el host a `img-src` en `vite.config.ts:40` |
 
 ---
@@ -463,8 +464,8 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
 
 - Si ya existe un bucket en la cuenta de Cloudflare. El repositorio no lo dice y desde aquí no se
   consulta la cuenta.
-- El código del ERP en `D:\dinamo_rent_tr`: qué hace exactamente hoy con el data URL y cuánto cuesta
-  la rama de descarga.
+- El código del ERP en `D:\dinamo_rent_tr`: la rama de descarga por URL no existe y habría que
+  escribirla; cuánto cuesta está sin medir.
 - La distribución real de tamaños de foto en producción. Los 2 MB son el tope de
   `src/lib/server/imageData.ts:25`, no una medición de la base.
 - El límite de 4,5 MB por respuesta de Vercel es el documentado por la plataforma; aquí no se ha
@@ -479,23 +480,25 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
 **7-dic-2026 — R2 descartado.** Las fotos se quedan en PostgreSQL:
 
 - **Cifrado en reposo:** las tres columnas siguen en `CAMPOS_PII_RESERVA` y se cifran con
-  AES-256-GCM (`src/lib/server/pii.ts:237`). Un `pg_dump` o un backup filtrado no enseña una cédula
+  AES-256-GCM (`src/lib/server/pii.ts:223`). Un `pg_dump` o un backup filtrado no enseña una cédula
   sin `PII_KEY`.
 - **Retención:** integrada en este árbol (`src/lib/server/purgaFotos.ts`) y automatizada por
   `GET /api/cron/purgar-fotos` (`vercel.json`, `0 6 * * *`), autorizado con `cronAuth`. Anula las tres
-  fotos de las reservas con `returnDate` anterior al corte de 90 días, por lotes (100 por defecto, 500
-  máximo) y con presupuesto de 25 s; lo que no cabe se retoma en la corrida siguiente. Corre **una vez
+  fotos de las reservas con `COALESCE(returnedAt, returnDate)` anterior al corte de 90 días, por lotes
+  (100 por defecto, 500 máximo) y con presupuesto de 25 s; lo que no cabe se retoma en la corrida siguiente. Corre **una vez
   cada 24 h** (06:00 UTC), la misma cadencia que Evertec exige para la sonda P2P, así que la retención
   efectiva es de 90 a 91 días: la fila se purga en la primera ejecución posterior al corte. Cubierta por
-  `tests/purga.fotos.test.ts` (17 tests: borde, idempotencia, firma sin cédula, recientes, lotes).
+  `tests/purga.fotos.test.ts` (21 tests: borde, devolución real y fecha pactada, idempotencia, fila que
+  deja de cumplir entre lectura y escritura, firma sin cédula, recientes, lotes).
 - **Respuesta del cron:** contadores (`pendientesIniciales`, `procesadas`, `purgadas`, `restantes`,
   `pasadas`, `completada`) y `muestra` con **hasta 5 códigos**. No devuelve la lista completa: el código
   de reserva es la credencial pública del comprobante y una corrida de 10.000 filas repartiría 10.000
   llaves en el JSON. Para diagnosticar bastan los contadores y unos pocos códigos.
-- **Corte:** este árbol no tiene `returnedAt`; el corte usa solo `returnDate` (devolución prevista).
-  Añadir `returnedAt` al sync cambiaría el contrato del ERP, que es lo que esta decisión evita. Una
-  devolución muy tardía podría purgarse antes de 90 días desde la devolución real; para el mostrador
-  actual (devoluciones en fecha) el corte es equivalente.
+- **Corte:** `returnedAt` (la devolución real que reporta el ERP en `POST /api/sync`) cuando existe, y
+  `returnDate` (la devolución prevista) cuando es nulo. Es `COALESCE(returnedAt, returnDate)` en
+  `wherePurgable` (`src/lib/server/purgaFotos.ts`): una devolución tardía cuenta desde su devolución
+  real y una reserva sin devolución reportada o cancelada, desde su fecha pactada. El contrato del
+  ERP no cambia: la purga solo escribe `NULL` en columnas que el feed ya pide.
 - **Medición del expediente:** `tests/pii.fotos.cifrado.test.ts` mide una reserva con las tres fotos a
   2 MB: 6,00 MB en claro → 8,00 MB cifrados (+33,3 %), ~23 ms de cifrado y ~69 ms de ida y vuelta del
   feed en la máquina de test. No se ha probado contra el despliegue.
