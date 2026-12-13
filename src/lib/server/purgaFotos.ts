@@ -26,6 +26,11 @@ import type { Prisma, PrismaClient } from "#generated/client.js";
 export const DIAS_RETENCION_FOTOS = 90;
 /** Tope de retención de una `EN_CURSO` sin devolución reportada. */
 export const DIAS_RETENCION_MAXIMA = 365;
+/**
+ * Días de aviso antes del tope. El mostrador ve la reserva antes de que la
+ * purga le quite la foto y puede cerrarla o corregir la fecha en el ERP.
+ */
+export const DIAS_AVISO_TOPE = 30;
 export const LOTE_PURGA_DEFECTO = 100;
 export const LOTE_PURGA_MAXIMO = 500;
 
@@ -47,6 +52,16 @@ export function corteDelTope(corte: Date): Date {
   return new Date(
     corte.getTime() - (DIAS_RETENCION_MAXIMA - DIAS_RETENCION_FOTOS) * DIA_MS,
   );
+}
+
+/**
+ * Fecha de corte del aviso: empieza `DIAS_AVISO_TOPE` días antes del tope.
+ *
+ * Una reserva con la fecha pactada entre el tope y esta fecha se purga en la
+ * próxima corrida. El aviso es la última ventana para arreglarlo en el ERP.
+ */
+export function corteDeAviso(corte: Date): Date {
+  return new Date(corteDelTope(corte).getTime() + DIAS_AVISO_TOPE * DIA_MS);
 }
 
 /**
@@ -113,6 +128,54 @@ export type OpcionesPurga = {
   /** `false` solo cuenta y lista códigos; no escribe nada. */
   aplicar: boolean;
 };
+
+export type AvisoTope = {
+  /** Reservas `EN_CURSO` sin devolución que el tope purgará pronto. */
+  total: number;
+  /** Unos pocos códigos para que el mostrador sepa cuáles son. */
+  codigos: string[];
+};
+
+/**
+ * Aviso previo al tope: reservas `EN_CURSO` sin devolución reportada cuya fecha
+ * pactada cae entre el tope y `DIAS_AVISO_TOPE` días después.
+ *
+ * No borra nada. Solo dice cuántas fotos se perderán en la próxima corrida y
+ * cuáles son, para que el mostrador cierre la reserva o corrija el dato antes.
+ * Es distinto de la purga: esas filas aún no cumplen `wherePurgable`.
+ */
+export async function avisarTope(
+  prisma: ClientePurga,
+  corte: Date,
+  maxCodigos = 5,
+): Promise<AvisoTope> {
+  const tope = corteDelTope(corte);
+  const where: Prisma.ReservationWhereInput = {
+    AND: [
+      // `gt: tope` deja fuera las que ya entran en la rama del tope.
+      { returnedAt: null, status: "EN_CURSO", returnDate: { gt: tope, lte: corteDeAviso(corte) } },
+      {
+        OR: [
+          { docPhotoUrl: { not: "" } },
+          { licensePhotoUrl: { not: "" } },
+          { signatureDataUrl: { not: "" } },
+        ],
+      },
+    ],
+  };
+
+  const total = await prisma.reservation.count({ where });
+  if (total === 0) return { total, codigos: [] };
+
+  const filas = await prisma.reservation.findMany({
+    where,
+    orderBy: [{ returnDate: "asc" }, { id: "asc" }],
+    take: maxCodigos,
+    select: { code: true },
+  });
+
+  return { total, codigos: filas.map((fila) => fila.code) };
+}
 
 export type ResultadoPurgaLote = {
   corte: string;

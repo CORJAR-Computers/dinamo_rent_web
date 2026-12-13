@@ -2,8 +2,11 @@ import type { RequestHandler } from "./$types";
 import { dbSinPii } from "#lib/server/db.js";
 import { isCronAuthorized } from "#lib/server/cronAuth.js";
 import {
+  avisarTope,
   corteDeRetencion,
+  DIAS_AVISO_TOPE,
   DIAS_RETENCION_FOTOS,
+  DIAS_RETENCION_MAXIMA,
   leerLotePurga,
   purgarFotosLote,
 } from "#lib/server/purgaFotos.js";
@@ -70,6 +73,13 @@ export const GET: RequestHandler = async ({ request, url }) => {
     const lote = leerLotePurga(url.searchParams.get("lote"));
     const corte = corteDeRetencion();
     const limite = Date.now() + PRESUPUESTO_MS;
+    // Aviso previo al tope: no borra nada, solo dice qué fotos se pierden pronto.
+    const aviso = await avisarTope(dbSinPii, corte);
+    if (aviso.total > 0) {
+      console.warn(
+        `[Cronjob Purga Fotos] ${aviso.total} reserva(s) EN_CURSO sin devolución entran en el tope de ${DIAS_RETENCION_MAXIMA} días en menos de ${DIAS_AVISO_TOPE} días y perderán las fotos: ${aviso.codigos.join(", ")}`,
+      );
+    }
 
     let pasadas = 0;
     let pendientesIniciales = 0;
@@ -128,6 +138,9 @@ export const GET: RequestHandler = async ({ request, url }) => {
       completada: restantes === 0,
       /** Muestra, no listado: ver `MAX_MUESTRA`. */
       muestra,
+      /** Reservas EN_CURSO que el tope purgará en los próximos días. */
+      avisoTope: aviso.total,
+      muestraAviso: aviso.codigos,
     });
   } catch (err) {
     console.error("[Cronjob Purga Fotos Error]:", err);

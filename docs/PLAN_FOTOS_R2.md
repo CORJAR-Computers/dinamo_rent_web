@@ -404,6 +404,10 @@ Es la red de seguridad contra una reserva que nunca se cierra en el ERP; sin ell
 quedarían para siempre. El tope se deriva del mismo corte de 90 días (275 días más), así que una
 corrida usa un solo reloj.
 
+Antes de borrar, avisa: desde **30 días antes del tope** el cron devuelve esas reservas en `avisoTope`
+y `muestraAviso`, y deja una línea en el log. El aviso no borra nada. Le da al mostrador la última
+ventana para cerrar la reserva o corregir la fecha pactada en el ERP.
+
 Lo que cambia es el orden: primero se borran los objetos en R2 y después se anulan las columnas. Si el
 borrado falla, la fila se queda como está y se reintenta. El script previsto para la Fase 6,
 `scripts/purgar-fotos-expediente.mjs` (todavía no está en este árbol), conserva su contrato: simulación
@@ -497,11 +501,12 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
   (100 por defecto, 500 máximo) y con presupuesto de 25 s; lo que no cabe se retoma en la corrida siguiente. Corre **una vez
   cada 24 h** (06:00 UTC), la misma cadencia que Evertec exige para la sonda P2P, así que la retención
   efectiva es de 90 a 91 días: la fila se purga en la primera ejecución posterior al corte. Cubierta por
-  `tests/purga.fotos.test.ts` (28 tests: borde, devolución real y fecha pactada, `EN_CURSO` sin devolución
-  y su tope de 365 días, idempotencia, fila que deja de cumplir entre lectura y escritura, firma sin
-  cédula, recientes, lotes).
+  `tests/purga.fotos.test.ts` (31 tests: borde, devolución real y fecha pactada, `EN_CURSO` sin devolución
+  y su tope de 365 días, aviso previo de 30 días, idempotencia, fila que deja de cumplir entre lectura y
+  escritura, firma sin cédula, recientes, lotes).
 - **Respuesta del cron:** contadores (`pendientesIniciales`, `procesadas`, `purgadas`, `restantes`,
-  `pasadas`, `completada`) y `muestra` con **hasta 5 códigos**. No devuelve la lista completa: el código
+  `pasadas`, `completada`), el aviso previo (`avisoTope` y `muestraAviso`) y `muestra` con **hasta 5
+  códigos**. No devuelve la lista completa: el código
   de reserva es la credencial pública del comprobante y una corrida de 10.000 filas repartiría 10.000
   llaves en el JSON. Para diagnosticar bastan los contadores y unos pocos códigos.
 - **Corte:** `returnedAt` (la devolución real que reporta el ERP en `POST /api/sync`) cuando existe, y

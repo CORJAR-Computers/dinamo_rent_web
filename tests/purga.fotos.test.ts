@@ -66,6 +66,8 @@ type Respuesta = {
   restantes: number;
   completada: boolean;
   muestra: string[];
+  avisoTope: number;
+  muestraAviso: string[];
 };
 
 let ordinal = 0;
@@ -353,6 +355,74 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(escrituras.reservation).toBe(0);
     expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
     expect(store.reservations[0].signatureDataUrl).toBe(FOTOS.signatureDataUrl);
+  });
+
+  it("avisa antes del tope y no borra la foto todavía", async () => {
+    // 340 días desde la fecha pactada: entran en el tope en 25 días, dentro de
+    // la ventana de aviso de 30. La foto sigue ahí; el cron solo la señala.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-EN-CURSO-AVISO",
+        status: "EN_CURSO",
+        returnDate: hace(340),
+        returnedAt: null,
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.avisoTope).toBe(1);
+    expect(body.muestraAviso).toEqual(["DIN-EN-CURSO-AVISO"]);
+    expect(body.purgadas).toBe(0);
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+  });
+
+  it("no avisa fuera de la ventana ni después del tope", async () => {
+    // 300 días: faltan 65 para el tope, aún no hay aviso.
+    // 366 días: ya pasó el tope, así que se purga y tampoco es un aviso.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-AUN-LEJOS",
+        status: "EN_CURSO",
+        returnDate: hace(300),
+        returnedAt: null,
+      }),
+      reserva({
+        ...FOTOS,
+        code: "DIN-PASADO-TOPE",
+        status: "EN_CURSO",
+        returnDate: hace(366),
+        returnedAt: null,
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.avisoTope).toBe(0);
+    expect(body.muestraAviso).toEqual([]);
+    expect(body.purgadas).toBe(1);
+    expect(body.muestra).toEqual(["DIN-PASADO-TOPE"]);
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+  });
+
+  it("no avisa de una reserva cerrada: esa ya se purga por los 90 días", async () => {
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-CERRADA",
+        status: "FINALIZADA",
+        returnDate: hace(340),
+        returnedAt: null,
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.avisoTope).toBe(0);
+    expect(body.purgadas).toBe(1);
+    expect(store.reservations[0].docPhotoUrl).toBeNull();
   });
 
   it("el tope son exactamente 365 días antes de la devolución pactada", () => {
