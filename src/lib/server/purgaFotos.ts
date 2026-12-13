@@ -136,15 +136,25 @@ export type OpcionesPurga = {
 };
 
 export type AvisoTope = {
-  /** Reservas `EN_CURSO` sin devolución que el tope purgará pronto. */
+  /** Reservas que el tope purgará pronto: las que solo caen por él. */
   total: number;
   /** Unos pocos códigos para que el mostrador sepa cuáles son. */
   codigos: string[];
 };
 
 /**
- * Aviso previo al tope: reservas `EN_CURSO` sin devolución reportada cuya fecha
- * pactada cae entre el tope y `DIAS_AVISO_TOPE` días después.
+ * Aviso previo al tope: reservas cuya fecha pactada cae entre el tope y
+ * `DIAS_AVISO_TOPE` días después, y que **solo caen por el tope**.
+ *
+ * Son dos casos, y los dos pierden la foto sin correo si no se avisa:
+ *  - `EN_CURSO` sin devolución reportada (el coche puede seguir fuera);
+ *  - con `returnedAt` posterior al corte de 90 días, incluida **una fecha
+ *    futura** puesta por error en el ERP: el reloj real no vence, pero el tope
+ *    sí las purga.
+ *
+ * Lo que no avisa: las que ya cae la retención de 90 días (devolución anterior
+ * al corte, o sin devolución y fuera de `EN_CURSO`). Esas se purgan en esta
+ * misma corrida, así que un aviso llegaría tarde.
  *
  * No borra nada. Solo dice cuántas fotos se perderán en la próxima corrida y
  * cuáles son, para que el mostrador cierre la reserva o corrija el dato antes.
@@ -159,7 +169,16 @@ export async function avisarTope(
   const where: Prisma.ReservationWhereInput = {
     AND: [
       // `gt: tope` deja fuera las que ya entran en la rama del tope.
-      { returnedAt: null, status: "EN_CURSO", returnDate: { gt: tope, lte: corteDeAviso(corte) } },
+      { returnDate: { gt: tope, lte: corteDeAviso(corte) } },
+      // Solo las que el tope va a borrar: el reloj de 90 días aún no venció. Con
+      // `returnedAt` en el futuro esta condición se cumple igual. Las que no
+      // tienen devolución fuera de `EN_CURSO` se purgan ya por los 90 días.
+      {
+        OR: [
+          { returnedAt: { gt: corte } },
+          { returnedAt: null, status: "EN_CURSO" },
+        ],
+      },
       {
         OR: [
           { docPhotoUrl: { not: "" } },
@@ -194,9 +213,10 @@ export type ResultadoPurgaLote = {
   /** Filas realmente puestas a `NULL` (0 en simulación). */
   purgadas: number;
   /**
-   * De las purgadas, cuántas solo caían por el tope: `EN_CURSO` sin devolución
-   * reportada. Es la foto de un coche que puede seguir fuera, así que se cuenta
-   * aparte para que el cron lo diga.
+   * De las purgadas, cuántas solo caían por el tope: la retención de 90 días
+   * aún no vencía (por ejemplo, `EN_CURSO` sin devolución o una devolución
+   * posterior al corte). Es la foto de un coche que puede seguir fuera, así que
+   * se cuenta aparte para que el cron lo diga.
    */
   purgadasPorTope: number;
   /** Pendientes que quedan después de este lote. */

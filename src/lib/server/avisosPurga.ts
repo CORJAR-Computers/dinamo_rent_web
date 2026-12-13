@@ -5,9 +5,10 @@ import type { AvisoTope } from "./purgaFotos.js";
  *
  * El cron ya devuelve `avisoTope` y deja una línea en el log, pero nadie mira
  * un JSON de madrugada. El correo es el canal que sí se lee: llega antes de que
- * la purga borre cédula, licencia y firma de una reserva que sigue `EN_CURSO`
- * sin devolución reportada, y trae los códigos para cerrarla o corregir la
- * fecha en el ERP.
+ * la purga borre cédula, licencia y firma de una reserva que solo cae por el
+ * tope de 365 días —sigue `EN_CURSO` sin devolución reportada, o tiene una
+ * devolución posterior al corte de 90 días, incluso una fecha futura— y trae
+ * los códigos para cerrarla o corregir el dato en el ERP.
  *
  * Proveedor: Resend por su API HTTP (`POST /emails`), sin SDK ni dependencia
  * nueva. Si falta configuración o el envío falla, se registra y se devuelve
@@ -32,16 +33,20 @@ export function textoAvisoPurga(aviso: AvisoTope): { subject: string; text: stri
     subject: `Purga de fotos: ${aviso.total} reserva(s) a punto de perder el expediente`,
     text: [
       `El cron de purga borrará en menos de ${DIAS_AVISO} días las fotos del`,
-      "expediente de estas reservas, que siguen EN_CURSO y sin devolución",
-      "reportada por el ERP:",
+      "expediente de estas reservas: su fecha pactada cumple 365 días y el tope",
+      "manda sobre el reloj de la devolución. Son de uno de estos dos casos:",
+      "",
+      "- siguen EN_CURSO y sin devolución reportada por el ERP;",
+      "- tienen una devolución reportada posterior al corte de 90 días, por",
+      "  ejemplo una fecha futura puesta por error.",
       "",
       codigos,
       "",
       `Total: ${aviso.total}.`,
       "",
-      "Cierra la reserva o corrige la fecha pactada en el ERP antes de esa fecha.",
-      "Si no, a los 365 días de la fecha pactada se borran la cédula, la licencia",
-      "y la firma aunque el coche siga fuera.",
+      "Cierra la reserva o corrige la fecha pactada o la devolución en el ERP",
+      "antes de esa fecha. Si no, se borran la cédula, la licencia y la firma",
+      "aunque el coche siga fuera.",
     ].join("\n"),
   };
 }

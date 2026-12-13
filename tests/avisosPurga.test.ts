@@ -117,4 +117,15 @@ describe("aviso por correo del tope de la purga", () => {
     expect(text).toContain("Cierra la reserva");
     expect(text).toContain("se borran la cédula, la licencia");
   });
+
+  it("el texto nombra los dos casos que purga el tope", () => {
+    // El aviso ya no es solo para las EN_CURSO sin devolución: una devolución
+    // posterior al corte (por ejemplo, una fecha futura) también pierde la foto
+    // por el tope, y el correo tiene que decirlo.
+    const { text } = textoAvisoPurga(AVISO);
+    expect(text).toContain("EN_CURSO");
+    expect(text).toContain("posterior al corte de 90 días");
+    expect(text).toContain("fecha futura");
+    expect(text).toContain("corrige la fecha pactada o la devolución");
+  });
 });

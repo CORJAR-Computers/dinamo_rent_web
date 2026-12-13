@@ -409,9 +409,13 @@ adelantado o fila editada a mano), que antes no cumplía ninguna rama y dejaba l
 Y manda aunque la devolución real sea reciente: si la fecha pactada fue hace más de un año, la foto se
 va igual. Un año de retraso no es un alquiler normal y la retención no puede crecer sin límite.
 
-Antes de borrar, avisa: desde **30 días antes del tope** el cron devuelve esas reservas en `avisoTope`
-y `muestraAviso`, y deja una línea en el log. El aviso no borra nada. Le da al mostrador la última
-ventana para cerrar la reserva o corregir la fecha pactada en el ERP.
+Antes de borrar, avisa: desde **30 días antes del tope** el cron devuelve en `avisoTope` y
+`muestraAviso` las reservas que **solo caen por el tope**, y deja una línea en el log. Son dos casos:
+la `EN_CURSO` sin devolución reportada y la que tiene una devolución posterior al corte de 90 días,
+incluida una **fecha futura** puesta por error (el tope la purga aunque el reloj real no venza).
+Las que ya caen por los 90 días no se avisan: se purgan en esa misma corrida. El aviso no borra nada.
+Le da al mostrador la última ventana para cerrar la reserva o corregir la fecha pactada o la
+devolución en el ERP.
 
 El aviso sale también por correo (`src/lib/server/avisosPurga.ts`, API HTTP de Resend): a
 `AVISO_PURGA_EMAIL` (uno o varios separados por coma), desde `AVISO_PURGA_FROM` y con

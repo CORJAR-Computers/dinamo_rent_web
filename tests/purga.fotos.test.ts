@@ -395,7 +395,7 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     const lineasDelTope = () =>
       aviso.mock.calls
         .map((llamada) => String(llamada[0]))
-        .filter((linea) => linea.includes("perdieron las fotos por el tope"));
+        .filter((linea) => linea.includes("cayeron solo por el tope"));
 
     // Purga normal: nada que avisar del tope.
     store.reservations.push(
@@ -425,8 +425,8 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(body.purgadasPorTope).toBe(1);
     const lineas = lineasDelTope();
     expect(lineas).toHaveLength(1);
-    expect(lineas[0]).toContain("1 reserva(s) EN_CURSO sin devolución");
-    expect(lineas[0]).toContain("tope de 365 días");
+    expect(lineas[0]).toContain("1 reserva(s) cayeron solo por el tope de 365 días");
+    expect(lineas[0]).toContain("la foto puede ser la única forma");
 
     // El contador no se arrastra entre corridas: la siguiente vuelve a cero.
     const siguiente = await correr();
@@ -650,6 +650,62 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
 
     expect(body.avisoTope).toBe(0);
     expect(body.purgadas).toBe(1);
+    expect(store.reservations[0].docPhotoUrl).toBeNull();
+  });
+
+  it("avisa también de las que caen por el tope con devolución posterior al corte", async () => {
+    // La fecha pactada está a 340 días y la devolución reportada es futura: el
+    // reloj real no vence nunca, pero el tope purga la foto en 25 días. Antes
+    // se iba sin aviso. El control es una devolución reciente: el tope también
+    // manda sobre ella, porque la fecha pactada ya cumplió el año.
+    const PACTADA = hace(340);
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-DEVOLUCION-FUTURA",
+        status: "EN_CURSO",
+        returnDate: PACTADA,
+        returnedAt: new Date(Date.now() + 120 * DIA),
+      }),
+      reserva({
+        ...FOTOS,
+        code: "DIN-DEVOLUCION-RECIENTE",
+        status: "FINALIZADA",
+        returnDate: PACTADA,
+        returnedAt: hace(5),
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.avisoTope).toBe(2);
+    expect(body.muestraAviso).toEqual([
+      "DIN-DEVOLUCION-FUTURA",
+      "DIN-DEVOLUCION-RECIENTE",
+    ]);
+    // Avisar no es borrar: las dos fotos siguen ahí.
+    expect(body.purgadas).toBe(0);
+    expect(store.reservations.every((fila) => !sinFotos(fila))).toBe(true);
+  });
+
+  it("una devolución futura con la fecha pactada ya pasada del tope se purga sin aviso", async () => {
+    // Ya cruzó el tope: se borra en esta corrida, así que un correo llegaría
+    // tarde. El aviso solo cubre la ventana previa.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-FUTURA-PASADA",
+        status: "EN_CURSO",
+        returnDate: hace(366),
+        returnedAt: new Date(Date.now() + 120 * DIA),
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.avisoTope).toBe(0);
+    expect(body.purgadas).toBe(1);
+    expect(body.purgadasPorTope).toBe(1);
     expect(store.reservations[0].docPhotoUrl).toBeNull();
   });
 
