@@ -446,7 +446,7 @@ por defecto y `--aplicar` para escribir.
 | `tests/purga.fotos.test.ts` | borra el objeto antes de anular la columna; R2 caído no purga la fila; una fila `data:` se purga sin llamar a R2 |
 | `tests/reservations.images.test.ts` | sigue validando tipo y tamaño del data URL de entrada, ahora antes de subir |
 
-Comando de cierre: `npm test`, `npx svelte-check --tsconfig ./tsconfig.json --threshold error` y
+Comando de cierre: `npm test`, `npm run test:postgres` (levanta un Postgres temporal y corre las suites que necesitan motor real, incluidas las de las fotos cifradas), `npx svelte-check --tsconfig ./tsconfig.json --threshold error` y
 `npm run lint`, más una prueba manual contra el bucket real (subir, firmar, descargar, borrar) antes de
 aplicar el backfill en producción.
 

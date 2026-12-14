@@ -9,7 +9,10 @@ import { PrismaClient } from '#generated/client.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   DIAS_RETENCION_FOTOS,
+  avisarTope,
+  corteDeAviso,
   corteDeRetencion,
+  corteDelTope,
   purgarFotosLote,
 } from '../src/lib/server/purgaFotos.js';
 
@@ -28,6 +31,9 @@ import {
  *  3. `updateMany` escribe un lote por pasada, en orden de devolución más
  *     antigua, y devuelve el número de filas realmente tocadas; lo que queda se
  *     retoma en la pasada siguiente hasta vaciar, y repetir no escribe nada.
+ *  4. El `OR` del aviso previo al tope se traduce al SQL que se espera: con
+ *     `returnedAt` en el futuro la fila entra igual (comparar una columna con
+ *     `NULL` no casa en SQL), y las que ya caen por los 90 días no entran.
  *
  * Se omite sin `PII_CORTE_DATABASE_URL`, igual que `pii.fotos.postgres.test.ts`:
  * en CI lo pone el workflow, en local solo existe si alguien levanta un Postgres.
@@ -398,6 +404,81 @@ describePg('purga de fotos — Postgres real', () => {
       expect(fila.docPhotoUrl, code).toBeNull();
       expect(fila.licensePhotoUrl, code).toBeNull();
       expect(fila.signatureDataUrl, code).toBeNull();
+    }
+  });
+
+  it('el aviso del tope ve la devolución futura y respeta la ventana en SQL', async () => {
+    // Ventana del aviso: la fecha pactada entre el tope (365 días) y 30 días
+    // después del tope. Con el corte en AHORA − 90 días, 250 días antes del
+    // corte es el centro de la ventana.
+    const tope = corteDelTope(CORTE);
+    const avisoCorte = corteDeAviso(CORTE);
+    expect(avisoCorte.getTime()).toBe(tope.getTime() + 30 * DIA_MS);
+
+    const enVentana = new Date(CORTE.getTime() - 250 * DIA_MS);
+
+    // La que hoy se iba sin correo: devolución reportada en el futuro. El reloj
+    // real no vence nunca, pero el tope la purga.
+    const futura = await crearReserva({
+      returnDate: enVentana,
+      returnedAt: new Date(AHORA.getTime() + 120 * DIA_MS),
+      docPhotoUrl: FOTO,
+      licensePhotoUrl: FOTO,
+      signatureDataUrl: FOTO,
+    });
+    // El caso de siempre: EN_CURSO sin devolución reportada.
+    const enCurso = await crearReserva({
+      returnDate: enVentana,
+      status: 'EN_CURSO',
+      docPhotoUrl: FOTO,
+      licensePhotoUrl: FOTO,
+      signatureDataUrl: FOTO,
+    });
+    // Control: cerrada y sin devolución en la misma ventana. Ya cae por los 90
+    // días, así que un aviso llegaría tarde y no debe aparecer.
+    const cerrada = await crearReserva({
+      returnDate: enVentana,
+      status: 'FINALIZADA',
+      docPhotoUrl: FOTO,
+      licensePhotoUrl: FOTO,
+      signatureDataUrl: FOTO,
+    });
+    // Control: devolución futura pero con la fecha pactada ya pasada del tope.
+    const futuraPasada = await crearReserva({
+      returnDate: new Date(CORTE.getTime() - 300 * DIA_MS),
+      returnedAt: new Date(AHORA.getTime() + 120 * DIA_MS),
+      docPhotoUrl: FOTO,
+      licensePhotoUrl: FOTO,
+      signatureDataUrl: FOTO,
+    });
+
+    const aviso = await avisarTope(base!, CORTE, 50);
+
+    expect(aviso.codigos).toContain(futura);
+    expect(aviso.codigos).toContain(enCurso);
+    expect(aviso.codigos).not.toContain(cerrada);
+    expect(aviso.codigos).not.toContain(futuraPasada);
+
+    // El mismo filtro escrito a mano en SQL: si el `OR` de Prisma se tradujera
+    // de otra forma (por ejemplo, perdiendo la fila con `returnedAt` no nulo),
+    // el total no coincidiría.
+    const { rows } = await crudo!.query<{ total: string }>(
+      `SELECT count(*)::text AS total FROM reservations
+        WHERE "returnDate" > $1 AND "returnDate" <= $2
+          AND ("returnedAt" > $3 OR ("returnedAt" IS NULL AND status = 'EN_CURSO'))
+          AND ("docPhotoUrl" <> '' OR "licensePhotoUrl" <> '' OR "signatureDataUrl" <> '')`,
+      [sinZona(tope), sinZona(avisoCorte), sinZona(CORTE)]
+    );
+    expect(aviso.total).toBe(Number(rows[0].total));
+    expect(aviso.total).toBeGreaterThanOrEqual(2);
+
+    // Y la purga real: las dos avisadas siguen con fotos, las dos de control no.
+    await purgarFotosLote(base!, { corte: CORTE, lote: 50, aplicar: true });
+    for (const code of [cerrada, futuraPasada]) {
+      expect((await leer(code)).docPhotoUrl, code).toBeNull();
+    }
+    for (const code of [futura, enCurso]) {
+      expect((await leer(code)).docPhotoUrl, code).toBe(FOTO);
     }
   });
 

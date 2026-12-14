@@ -17,6 +17,7 @@
     "lint:fix": "eslint . --fix",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:postgres": "node scripts/test-postgres.mjs",
     "generate:index": "node scripts/generate-static-index.mjs",
     "prepare": "git config core.hooksPath scripts/githooks || echo [aviso] no se pudo configurar el hook de git",
     "docs:pdf": "node scripts/acta-pdf.mjs",
