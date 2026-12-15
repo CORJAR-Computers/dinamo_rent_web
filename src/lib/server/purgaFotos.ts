@@ -138,7 +138,11 @@ export type OpcionesPurga = {
 export type AvisoTope = {
   /** Reservas que el tope purgará pronto: las que solo caen por él. */
   total: number;
-  /** Unos pocos códigos para que el mostrador sepa cuáles son. */
+  /**
+   * Todos los códigos, en orden de vencimiento: es lo que va al correo. El log y
+   * la respuesta JSON recortan la lista (`muestraAviso`), porque el código es la
+   * credencial pública del comprobante.
+   */
   codigos: string[];
 };
 
@@ -159,15 +163,20 @@ export type AvisoTope = {
  * No borra nada. Solo dice cuántas fotos se perderán en la próxima corrida y
  * cuáles son, para que el mostrador cierre la reserva o corrija el dato antes.
  * Es distinto de la purga: esas filas aún no cumplen `wherePurgable`.
+ *
+ * Solo entran las que aún no se avisaron (`avisoTopeEn` nulo). El cron marca la
+ * fila con `marcarAvisoTope` cuando el correo sale bien, así que una reserva se
+ * avisa una vez y no todos los días que dure la ventana.
  */
 export async function avisarTope(
   prisma: ClientePurga,
   corte: Date,
-  maxCodigos = 5,
 ): Promise<AvisoTope> {
   const tope = corteDelTope(corte);
   const where: Prisma.ReservationWhereInput = {
     AND: [
+      // Ya avisada por correo: no se repite.
+      { avisoTopeEn: null },
       // `gt: tope` deja fuera las que ya entran en la rama del tope.
       { returnDate: { gt: tope, lte: corteDeAviso(corte) } },
       // Solo las que el tope va a borrar: el reloj de 90 días aún no venció. Con
@@ -195,11 +204,31 @@ export async function avisarTope(
   const filas = await prisma.reservation.findMany({
     where,
     orderBy: [{ returnDate: "asc" }, { id: "asc" }],
-    take: maxCodigos,
     select: { code: true },
   });
 
   return { total, codigos: filas.map((fila) => fila.code) };
+}
+
+/**
+ * Marca como avisadas las reservas que acaban de salir en el correo.
+ *
+ * Se llama solo cuando el proveedor aceptó el mensaje. Si el envío falla o falta
+ * configuración, la fila se queda en `NULL` y la corrida siguiente lo reintenta.
+ * El filtro por `avisoTopeEn: null` evita pisar una marca anterior si dos
+ * corridas se solapan. Devuelve las filas marcadas.
+ */
+export async function marcarAvisoTope(
+  prisma: ClientePurga,
+  codigos: string[],
+  ahora: Date = new Date(),
+): Promise<number> {
+  if (codigos.length === 0) return 0;
+  const { count } = await prisma.reservation.updateMany({
+    where: { code: { in: codigos }, avisoTopeEn: null },
+    data: { avisoTopeEn: ahora },
+  });
+  return count;
 }
 
 export type ResultadoPurgaLote = {

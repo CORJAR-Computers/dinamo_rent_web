@@ -419,9 +419,16 @@ devolución en el ERP.
 
 El aviso sale también por correo (`src/lib/server/avisosPurga.ts`, API HTTP de Resend): a
 `AVISO_PURGA_EMAIL` (uno o varios separados por coma), desde `AVISO_PURGA_FROM` y con
-`RESEND_API_KEY`. La respuesta del cron añade `avisoEnviado`. Si falta configuración, el proveedor
+`RESEND_API_KEY`. El texto lista **todas** las reservas afectadas, no la muestra de cinco de la
+respuesta JSON. La respuesta del cron añade `avisoEnviado`. Si falta configuración, el proveedor
 falla o la corrida es una simulación, no se manda nada y el cron sigue: la purga nunca depende del
 correo.
+
+Cada reserva se avisa **una sola vez**: cuando el envío sale bien, el cron escribe `avisoTopeEn` en la
+fila y `avisarTope` excluye las ya marcadas, así que la corrida del día siguiente no repite el mismo
+correo. Si el proveedor falla o falta configuración, la fila queda sin marca y se reintenta. La
+columna llega con la migración `20261215000000_reservation_aviso_tope_en`, que se aplica **antes** de
+desplegar el código.
 
 Lo que cambia es el orden: primero se borran los objetos en R2 y después se anulan las columnas. Si el
 borrado falla, la fila se queda como está y se reintenta. El script previsto para la Fase 6,
@@ -521,7 +528,8 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
   correo, contador de purgas por tope, idempotencia, fila que deja de cumplir entre lectura y escritura,
   firma sin cédula, recientes, lotes, orden por el reloj real `COALESCE(returnedAt, returnDate)` y el
   tope que manda aunque `returnedAt` traiga una fecha futura). El envío en sí lo cubre
-  `tests/avisosPurga.test.ts` (7 tests, con un `fetch` de mentira: proveedor, varios destinatarios, sin
+  `tests/avisosPurga.test.ts` (9 tests, con un `fetch` de mentira: proveedor, varios destinatarios, lista
+  completa de reservas, sin
   configuración, HTTP no ok y red caída).
 - **Respuesta del cron:** contadores (`pendientesIniciales`, `procesadas`, `purgadas`, `purgadasPorTope`,
   `restantes`, `pasadas`, `completada`), el aviso previo (`avisoTope` y `muestraAviso`) y `muestra` con

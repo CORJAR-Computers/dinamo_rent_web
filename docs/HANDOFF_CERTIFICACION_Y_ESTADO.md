@@ -368,6 +368,10 @@ Se fijan en **Production** (el cron solo corre ahí). No hacen falta en Preview 
   despliegue, no el del panel.
 - El correo solo sale si hay reservas en la ventana de aviso (`avisoTope > 0`) y la corrida **no** es
   una simulación. Que no llegue correo con `avisoTope: 0` no es un fallo: no hay nada que avisar.
+- Cada reserva se avisa **una sola vez**. Tras un envío correcto queda marcada con `avisoTopeEn` y las
+  corridas siguientes no la repiten. Si el envío falla o falta configuración, no se marca y se
+  reintenta al día siguiente. La simulación no marca nada, y `avisoTope` cuenta solo las que aún no se
+  avisaron.
 
 **Cómo añadirlas con la CLI.** El proyecto ya está vinculado (`.vercel/project.json`) y la sesión debe
 ser la del equipo dueño del proyecto; `vercel whoami` lo dice. Cada comando pide el valor por teclado,
@@ -446,7 +450,8 @@ curl -s -H "Authorization: Bearer $CRON_SECRET" \
   "https://www.dinamorentacar.co/api/cron/purgar-fotos?dryRun=true"
 ```
 
-Lee `avisoTope` (cuántas reservas entran en el tope) y `muestraAviso` (sus códigos). La simulación
+Lee `avisoTope` (cuántas reservas entran en el tope y aún no se avisaron) y `muestraAviso` (hasta 5 de
+sus códigos; el correo sí lista todas). La simulación
 **no escribe** en la base y devuelve `avisoEnviado: false` **a propósito**: no manda correo. Sirve para
 saber si hay algo que avisar y si el cron responde, no para probar el envío.
 

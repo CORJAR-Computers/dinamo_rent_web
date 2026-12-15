@@ -204,6 +204,10 @@ model Reservation {
   // A diferencia de `pickupDate`/`returnDate` (medianoche UTC del día), aquí la
   // hora importa: es el reloj fiable de la purga. Nulo = todavía no reportada.
   returnedAt     DateTime?
+  // Último aviso por correo del tope de 365 días (`GET /api/cron/purgar-fotos`).
+  // Nulo = aún no avisada; se marca solo cuando el correo sale bien, para no
+  // repetir el mismo aviso cada día mientras la reserva siga en la ventana.
+  avisoTopeEn    DateTime?
   pickupTime     String   @default("10:00")
   returnTime     String   @default("10:00")
   pickupLocation String   @default("Oficina Principal — Crespo")

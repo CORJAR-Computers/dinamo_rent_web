@@ -1,0 +1,14 @@
+-- Marca del aviso previo al tope de 365 días (`GET /api/cron/purgar-fotos`).
+--
+-- Nulo = la reserva todavía no se ha avisado por correo. El cron la marca con
+-- la hora del envío solo cuando Resend acepta el mensaje; así la corrida del día
+-- siguiente no repite el mismo aviso mientras la reserva siga en la ventana de
+-- 30 días. Si el envío falla o falta configuración, se queda en NULL y se
+-- reintenta en la corrida siguiente.
+--
+-- Sin backfill: las reservas que hoy estén en la ventana aún no se han avisado
+-- (el correo acaba de entrar), así que entran en la primera corrida.
+--
+-- `IF NOT EXISTS` mantiene la migración idempotente (también en bases creadas con
+-- `prisma db push`), igual que el resto de migraciones de este repo.
+ALTER TABLE "reservations" ADD COLUMN IF NOT EXISTS "avisoTopeEn" TIMESTAMP(3);

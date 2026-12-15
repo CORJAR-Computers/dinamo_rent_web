@@ -128,4 +128,17 @@ describe("aviso por correo del tope de la purga", () => {
     expect(text).toContain("fecha futura");
     expect(text).toContain("corrige la fecha pactada o la devolución");
   });
+
+  it("el texto lista todas las reservas afectadas, no una muestra", () => {
+    // El correo es la lista de trabajo del mostrador: si hay más de cinco
+    // reservas, tienen que salir todas. El recorte a cinco es solo de la
+    // respuesta JSON.
+    const codigos = Array.from({ length: 8 }, (_, i) => `DIN-2026-AAAA000${i + 1}`);
+
+    const { subject, text } = textoAvisoPurga({ total: codigos.length, codigos });
+
+    expect(subject).toContain("8 reserva(s)");
+    for (const codigo of codigos) expect(text).toContain(`- ${codigo}`);
+    expect(text).toContain("Total: 8.");
+  });
 });

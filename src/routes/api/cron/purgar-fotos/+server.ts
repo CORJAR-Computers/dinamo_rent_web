@@ -9,6 +9,7 @@ import {
   DIAS_RETENCION_FOTOS,
   DIAS_RETENCION_MAXIMA,
   leerLotePurga,
+  marcarAvisoTope,
   purgarFotosLote,
 } from "#lib/server/purgaFotos.js";
 
@@ -76,14 +77,33 @@ export const GET: RequestHandler = async ({ request, url }) => {
     const limite = Date.now() + PRESUPUESTO_MS;
     // Aviso previo al tope: no borra nada, solo dice qué fotos se pierden pronto.
     const aviso = await avisarTope(dbSinPii, corte);
+    // El correo (`enviarAvisoPurga`) lleva todas las reservas del aviso; el log y
+    // la respuesta JSON, solo una muestra: el código es la credencial pública del
+    // comprobante y la lista entera repartiría llaves en un JSON que se pega en
+    // cualquier sitio.
+    const muestraAviso = aviso.codigos.slice(0, MAX_MUESTRA);
     let avisoEnviado = false;
     if (aviso.total > 0) {
       console.warn(
-        `[Cronjob Purga Fotos] ${aviso.total} reserva(s) entran en el tope de ${DIAS_RETENCION_MAXIMA} días en menos de ${DIAS_AVISO_TOPE} días y perderán las fotos (EN_CURSO sin devolución, o devolución posterior al corte de ${DIAS_RETENCION_FOTOS} días, incluida una fecha futura): ${aviso.codigos.join(", ")}`,
+        `[Cronjob Purga Fotos] ${aviso.total} reserva(s) entran en el tope de ${DIAS_RETENCION_MAXIMA} días en menos de ${DIAS_AVISO_TOPE} días y perderán las fotos (EN_CURSO sin devolución, o devolución posterior al corte de ${DIAS_RETENCION_FOTOS} días, incluida una fecha futura): ${muestraAviso.join(", ")}`,
       );
       // La simulación no manda correo: el mostrador recibiría un aviso de algo
       // que no va a pasar en esa corrida.
-      if (!dryRun) avisoEnviado = await enviarAvisoPurga(aviso);
+      if (!dryRun) {
+        avisoEnviado = await enviarAvisoPurga(aviso);
+        // Solo se marca lo que salió: si Resend falla o falta configuración, la
+        // reserva sigue sin avisar y la corrida de mañana lo reintenta.
+        if (avisoEnviado) {
+          try {
+            await marcarAvisoTope(dbSinPii, aviso.codigos);
+          } catch (err) {
+            console.error(
+              "[Cronjob Purga Fotos] El aviso salió, pero no se pudo marcar como avisado:",
+              err,
+            );
+          }
+        }
+      }
     }
 
     let pasadas = 0;
@@ -155,7 +175,7 @@ export const GET: RequestHandler = async ({ request, url }) => {
       muestra,
       /** Reservas que solo caen por el tope y se purgarán en los próximos días. */
       avisoTope: aviso.total,
-      muestraAviso: aviso.codigos,
+      muestraAviso,
       /** El proveedor aceptó el correo de aviso (siempre `false` en simulación). */
       avisoEnviado,
     });

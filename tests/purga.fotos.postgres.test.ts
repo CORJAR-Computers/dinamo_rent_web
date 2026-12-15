@@ -13,6 +13,7 @@ import {
   corteDeAviso,
   corteDeRetencion,
   corteDelTope,
+  marcarAvisoTope,
   purgarFotosLote,
 } from '../src/lib/server/purgaFotos.js';
 
@@ -34,6 +35,8 @@ import {
  *  4. El `OR` del aviso previo al tope se traduce al SQL que se espera: con
  *     `returnedAt` en el futuro la fila entra igual (comparar una columna con
  *     `NULL` no casa en SQL), y las que ya caen por los 90 días no entran.
+ *  5. La marca del aviso (`avisoTopeEn`) se escribe con `updateMany` y deja la
+ *     fila fuera de la corrida siguiente: una reserva se avisa una sola vez.
  *
  * Se omite sin `PII_CORTE_DATABASE_URL`, igual que `pii.fotos.postgres.test.ts`:
  * en CI lo pone el workflow, en local solo existe si alguien levanta un Postgres.
@@ -452,8 +455,10 @@ describePg('purga de fotos — Postgres real', () => {
       signatureDataUrl: FOTO,
     });
 
-    const aviso = await avisarTope(base!, CORTE, 50);
+    const aviso = await avisarTope(base!, CORTE);
 
+    // El aviso trae todos los códigos, no una muestra: es la lista del correo.
+    expect(aviso.codigos).toHaveLength(aviso.total);
     expect(aviso.codigos).toContain(futura);
     expect(aviso.codigos).toContain(enCurso);
     expect(aviso.codigos).not.toContain(cerrada);
@@ -570,5 +575,54 @@ describePg('purga de fotos — Postgres real', () => {
     expect(cuarta.procesadas).toBe(0);
     expect(cuarta.purgadas).toBe(0);
     expect(cuarta.restantes).toBe(0);
+  });
+
+  it('el aviso marca la fila al enviar y no la repite en la corrida siguiente', async () => {
+    // En la ventana quedan reservas de pruebas anteriores; se marcan al final
+    // para no depender del orden. Estas dos son las que se miran.
+    const enVentana = new Date(CORTE.getTime() - 250 * DIA_MS);
+    const una = await crearReserva({
+      returnDate: enVentana,
+      status: 'EN_CURSO',
+      docPhotoUrl: FOTO,
+      licensePhotoUrl: FOTO,
+      signatureDataUrl: FOTO,
+    });
+    const otra = await crearReserva({
+      returnDate: enVentana,
+      status: 'EN_CURSO',
+      docPhotoUrl: FOTO,
+      licensePhotoUrl: FOTO,
+      signatureDataUrl: FOTO,
+    });
+
+    const antes = await avisarTope(base!, CORTE);
+    expect(antes.codigos).toContain(una);
+    expect(antes.codigos).toContain(otra);
+
+    const ahora = new Date('2026-12-07T06:00:05Z');
+    expect(await marcarAvisoTope(base!, [una], ahora)).toBe(1);
+
+    // La marcada ya no entra; la otra sí, y el total baja en uno.
+    const despues = await avisarTope(base!, CORTE);
+    expect(despues.codigos).not.toContain(una);
+    expect(despues.codigos).toContain(otra);
+    expect(despues.total).toBe(antes.total - 1);
+
+    const { rows } = await crudo!.query<{ marcada: string | null }>(
+      'SELECT "avisoTopeEn"::text AS marcada FROM reservations WHERE code = $1',
+      [una]
+    );
+    expect(rows[0].marcada).not.toBeNull();
+
+    // Repetir la marca no cambia nada: el filtro por `avisoTopeEn` nulo lo evita.
+    expect(await marcarAvisoTope(base!, [una], ahora)).toBe(0);
+
+    // Al marcar el resto, la ventana queda vacía para las corridas siguientes.
+    expect(await marcarAvisoTope(base!, despues.codigos, ahora)).toBe(despues.total);
+    expect(await marcarAvisoTope(base!, despues.codigos, ahora)).toBe(0);
+    const vacio = await avisarTope(base!, CORTE);
+    expect(vacio.total).toBe(0);
+    expect(vacio.codigos).toEqual([]);
   });
 });

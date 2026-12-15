@@ -579,6 +579,142 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
   });
 
+  it("el correo lista todas las reservas del aviso y el JSON recorta a cinco", async () => {
+    process.env.RESEND_API_KEY = "re_de_pruebas";
+    process.env.AVISO_PURGA_FROM = "Dynamo <avisos@example.com>";
+    process.env.AVISO_PURGA_EMAIL = "mostrador@example.com";
+    const envios: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: { body?: string }) => {
+      envios.push(String(init.body));
+      return new Response(null, { status: 200 });
+    });
+
+    const codigos = Array.from({ length: 7 }, (_, i) => `DIN-AVISO-${i + 1}`);
+    for (const code of codigos) {
+      store.reservations.push(
+        reserva({
+          ...FOTOS,
+          code,
+          status: "EN_CURSO",
+          returnDate: hace(340),
+          returnedAt: null,
+        }),
+      );
+    }
+
+    const { body } = await correr();
+
+    expect(body.avisoTope).toBe(7);
+    expect(body.avisoEnviado).toBe(true);
+    // La respuesta JSON solo lleva la muestra de cinco, como siempre.
+    expect(body.muestraAviso).toHaveLength(5);
+    for (const code of body.muestraAviso) expect(codigos).toContain(code);
+    // El correo, en cambio, nombra las siete.
+    expect(envios).toHaveLength(1);
+    const enviado = JSON.parse(envios[0]) as { subject: string; text: string };
+    expect(enviado.subject).toContain("7 reserva(s)");
+    for (const code of codigos) expect(enviado.text).toContain(`- ${code}`);
+    expect(enviado.text).toContain("Total: 7.");
+  });
+
+  it("marca la reserva al avisar y no repite el correo en la corrida siguiente", async () => {
+    process.env.RESEND_API_KEY = "re_de_pruebas";
+    process.env.AVISO_PURGA_FROM = "Dynamo <avisos@example.com>";
+    process.env.AVISO_PURGA_EMAIL = "mostrador@example.com";
+    const envios: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: { body?: string }) => {
+      envios.push(String(init.body));
+      return new Response(null, { status: 200 });
+    });
+
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-AVISO-UNA-VEZ",
+        status: "EN_CURSO",
+        returnDate: hace(340),
+        returnedAt: null,
+      }),
+    );
+
+    const primera = await correr();
+    expect(primera.body.avisoTope).toBe(1);
+    expect(primera.body.avisoEnviado).toBe(true);
+    expect(envios).toHaveLength(1);
+    expect(store.reservations[0].avisoTopeEn).toBeInstanceOf(Date);
+
+    // Segunda corrida del día siguiente: ya está avisada, no entra ni se repite.
+    const segunda = await correr();
+    expect(segunda.body.avisoTope).toBe(0);
+    expect(segunda.body.avisoEnviado).toBe(false);
+    expect(envios).toHaveLength(1);
+    // Y la foto sigue ahí: avisar no borra nada.
+    expect(store.reservations[0].docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+
+    // La simulación tampoco la cuenta ya: no hay nada que avisar.
+    const simulacro = await correr("?dryRun=true");
+    expect(simulacro.body.avisoTope).toBe(0);
+    expect(simulacro.body.muestraAviso).toEqual([]);
+  });
+
+  it("si el envío falla no marca la reserva y la reintenta después", async () => {
+    process.env.RESEND_API_KEY = "re_de_pruebas";
+    process.env.AVISO_PURGA_FROM = "Dynamo <avisos@example.com>";
+    process.env.AVISO_PURGA_EMAIL = "mostrador@example.com";
+    const estados = [500, 200];
+    const envios: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: { body?: string }) => {
+      envios.push(String(init.body));
+      return new Response(null, { status: estados.shift() ?? 200 });
+    });
+
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-AVISO-REINTENTO",
+        status: "EN_CURSO",
+        returnDate: hace(340),
+        returnedAt: null,
+      }),
+    );
+
+    // Primer intento: el proveedor falla y la fila queda sin marca.
+    const fallida = await correr();
+    expect(fallida.body.avisoTope).toBe(1);
+    expect(fallida.body.avisoEnviado).toBe(false);
+    expect(envios).toHaveLength(1);
+    expect(store.reservations[0].avisoTopeEn).toBeUndefined();
+
+    // Segundo intento: ahora sí sale y queda marcada.
+    const buena = await correr();
+    expect(buena.body.avisoTope).toBe(1);
+    expect(buena.body.avisoEnviado).toBe(true);
+    expect(envios).toHaveLength(2);
+    expect(store.reservations[0].avisoTopeEn).toBeInstanceOf(Date);
+
+    // Y un tercer intento ya no repite nada.
+    const ultima = await correr();
+    expect(ultima.body.avisoTope).toBe(0);
+    expect(envios).toHaveLength(2);
+  });
+
+  it("sin configuración de correo no marca la reserva", async () => {
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-AVISO-SIN-CORREO",
+        status: "EN_CURSO",
+        returnDate: hace(340),
+        returnedAt: null,
+      }),
+    );
+
+    const { body } = await correr();
+    expect(body.avisoTope).toBe(1);
+    expect(body.avisoEnviado).toBe(false);
+    expect(store.reservations[0].avisoTopeEn).toBeUndefined();
+  });
+
   it("no manda correo en simulación", async () => {
     process.env.RESEND_API_KEY = "re_de_pruebas";
     process.env.AVISO_PURGA_FROM = "Dynamo <avisos@example.com>";
