@@ -56,7 +56,17 @@ vi.mock('#lib/server/db.js', () => ({
 			findMany: async (args: Obj) => {
 				state.findManyArgs.push(args);
 				const ordenadas = ordenar(state.rows, args.orderBy);
-				return typeof args.take === 'number' ? ordenadas.slice(0, args.take) : ordenadas;
+				const recortadas =
+					typeof args.take === 'number' ? ordenadas.slice(0, args.take) : ordenadas;
+				// Aplica el `omit` de Prisma: quita las columnas marcadas con `true`.
+				const omit = (args.omit ?? {}) as Record<string, boolean>;
+				return recortadas.map((fila) => {
+					const copia = { ...fila };
+					for (const [campo, quitar] of Object.entries(omit)) {
+						if (quitar) delete copia[campo];
+					}
+					return copia;
+				});
 			}
 		}
 	}
@@ -157,6 +167,23 @@ describe('GET /api/sync?pending=true — hambre del respaldo', () => {
 
 		expect(body.count).toBe(1);
 		expect(body.hasMore).toBe(false);
+	});
+
+	it('no entrega la columna interna avisoTopeEn al respaldo del ERP', async () => {
+		state.rows = [
+			{
+				...pendiente(1, new Date('2026-01-01T00:00:00.000Z')),
+				avisoTopeEn: new Date('2026-12-01T00:00:00.000Z')
+			}
+		];
+
+		const res = await run();
+		const body = (await res.json()) as Obj & { reservations: Obj[] };
+
+		expect(state.findManyArgs[0].omit).toEqual({ avisoTopeEn: true });
+		expect(body.reservations[0]).not.toHaveProperty('avisoTopeEn');
+		// El resto de la fila sigue llegando.
+		expect(body.reservations[0].code).toBe('DIN-2026-1');
 	});
 
 	it.each(['?pending=true&limit=0', '?pending=true&limit=201', '?pending=true&limit=abc'])(

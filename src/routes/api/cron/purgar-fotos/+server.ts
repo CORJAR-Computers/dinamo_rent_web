@@ -95,7 +95,12 @@ export const GET: RequestHandler = async ({ request, url }) => {
         // reserva sigue sin avisar y la corrida de mañana lo reintenta.
         if (avisoEnviado) {
           try {
-            await marcarAvisoTope(dbSinPii, aviso.codigos);
+            const marcadas = await marcarAvisoTope(dbSinPii, aviso.codigos);
+            if (marcadas < aviso.codigos.length) {
+              console.warn(
+                `[Cronjob Purga Fotos] El aviso salió, pero solo se marcaron ${marcadas} de ${aviso.codigos.length} reserva(s) como avisadas; las demás se repetirán en la corrida siguiente.`,
+              );
+            }
           } catch (err) {
             console.error(
               "[Cronjob Purga Fotos] El aviso salió, pero no se pudo marcar como avisado:",

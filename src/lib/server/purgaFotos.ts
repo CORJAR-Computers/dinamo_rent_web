@@ -198,16 +198,17 @@ export async function avisarTope(
     ],
   };
 
-  const total = await prisma.reservation.count({ where });
-  if (total === 0) return { total, codigos: [] };
-
+  // Una sola consulta: el total sale de la propia lista. Así no puede haber
+  // un `total` que no cuadre con los códigos si una fila cambia entre dos
+  // lecturas, y se ahorra el `count`.
   const filas = await prisma.reservation.findMany({
     where,
     orderBy: [{ returnDate: "asc" }, { id: "asc" }],
     select: { code: true },
   });
 
-  return { total, codigos: filas.map((fila) => fila.code) };
+  const codigos = filas.map((fila) => fila.code);
+  return { total: codigos.length, codigos };
 }
 
 /**

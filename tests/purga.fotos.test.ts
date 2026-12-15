@@ -740,6 +740,44 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(body.avisoTope).toBe(1);
     expect(body.avisoEnviado).toBe(false);
     expect(envios).toHaveLength(0);
+    // La simulación tampoco marca la reserva como avisada: la corrida real
+    // sigue teniendo que mandar el correo.
+    expect(store.reservations[0].avisoTopeEn).toBeUndefined();
+  });
+
+  it("avisa en el log si se marcan menos reservas de las que salieron en el correo", async () => {
+    process.env.RESEND_API_KEY = "re_de_pruebas";
+    process.env.AVISO_PURGA_FROM = "Dynamo <avisos@example.com>";
+    process.env.AVISO_PURGA_EMAIL = "mostrador@example.com";
+    const avisos = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // Mientras sale el correo, otra corrida marca una de las dos reservas: al
+    // llegar a `marcarAvisoTope` solo queda una sin marcar.
+    vi.stubGlobal("fetch", async () => {
+      store.reservations[0].avisoTopeEn = new Date();
+      return new Response(null, { status: 200 });
+    });
+
+    for (const code of ["DIN-MARCA-1", "DIN-MARCA-2"]) {
+      store.reservations.push(
+        reserva({
+          ...FOTOS,
+          code,
+          status: "EN_CURSO",
+          returnDate: hace(340),
+          returnedAt: null,
+        }),
+      );
+    }
+
+    const { body } = await correr();
+
+    expect(body.avisoTope).toBe(2);
+    expect(body.avisoEnviado).toBe(true);
+    expect(store.reservations.every((fila) => fila.avisoTopeEn instanceof Date)).toBe(true);
+    const linea = avisos.mock.calls
+      .map((llamada) => String(llamada[0]))
+      .find((texto) => texto.includes("solo se marcaron"));
+    expect(linea).toContain("solo se marcaron 1 de 2 reserva(s)");
   });
 
   it("no avisa fuera de la ventana ni después del tope", async () => {
@@ -915,8 +953,13 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     const leerLote = crudo.reservation.findMany;
     vi.spyOn(crudo.reservation, "findMany").mockImplementation(async (args: unknown) => {
       const filas = await leerLote(args as never);
-      // Entre la lectura y la escritura: devuelta hace 10 días, dentro de retención.
-      store.reservations[0].returnedAt = hace(10);
+      // Solo la lectura del lote de la purga pide `returnedAt`; la del aviso
+      // previo trae solo `code` y no debe provocar el cambio.
+      const select = (args as { select?: { returnedAt?: boolean } }).select;
+      if (select?.returnedAt) {
+        // Entre la lectura y la escritura: devuelta hace 10 días, dentro de retención.
+        store.reservations[0].returnedAt = hace(10);
+      }
       return filas;
     });
 
