@@ -360,7 +360,8 @@ Se fijan en **Production** (el cron solo corre ahí). No hacen falta en Preview 
 
 - El dominio del remitente debe estar verificado en Resend con los registros DNS que da su panel
   (SPF y DKIM). El correo del comercio vive en Hostinger (`dinamorentacar.com`): verificar el
-  dominio en Resend **no** cambia el MX ni el buzón, solo añade registros de envío.
+  dominio en Resend **no** cambia el MX ni el buzón, solo añade registros de envío (paso a paso en
+  §8.2).
 - `CRON_SECRET` ya está configurado y sigue siendo obligatorio: sin él el cron responde **401** antes
   de mirar el correo.
 - Después de añadir o cambiar estas variables hay que **redesplegar**: la función lee el entorno del
@@ -368,7 +369,59 @@ Se fijan en **Production** (el cron solo corre ahí). No hacen falta en Preview 
 - El correo solo sale si hay reservas en la ventana de aviso (`avisoTope > 0`) y la corrida **no** es
   una simulación. Que no llegue correo con `avisoTope: 0` no es un fallo: no hay nada que avisar.
 
-### 8.2 Cómo comprobarlo sin esperar al cron
+**Cómo añadirlas con la CLI.** El proyecto ya está vinculado (`.vercel/project.json`) y la sesión debe
+ser la del equipo dueño del proyecto; `vercel whoami` lo dice. Cada comando pide el valor por teclado,
+así que no queda en el historial de la terminal:
+
+```bash
+vercel env add RESEND_API_KEY   --environment production --sensitive
+vercel env add AVISO_PURGA_FROM --environment production
+vercel env add AVISO_PURGA_EMAIL --environment production
+```
+
+Valores: la clave `re_…` de Resend, el remitente verificado (`Dynamo <avisos@dinamorentacar.com>`) y los
+destinatarios separados por coma. Si la variable ya existe, añadir `--force` al comando para
+sobrescribirla. Después hay que **redesplegar** la producción actual para que la función lea las
+variables:
+
+```bash
+vercel list --environment production --limit 1
+vercel redeploy <url-de-produccion> --environment production
+```
+
+### 8.2 Verificar el dominio del remitente en Resend
+
+Hace falta una sola vez, antes de que salga el primer correo. El remitente de `AVISO_PURGA_FROM` usa
+`dinamorentacar.com`, el dominio del correo del comercio, que sigue igual en Hostinger.
+
+**El MX del correo del comercio no se toca.** Los registros que pide Resend van en el subdominio
+`send` (`send.dinamorentacar.com`) y en `resend._domainkey`; no en la raíz. Un MX solo afecta al nombre
+que lo lleva, así que el MX de `send` no desvía los buzones de `@dinamorentacar.com`. El MX de la
+raíz (`mx1.hostinger.com` y `mx2.hostinger.com`), su SPF (`v=spf1 include:_spf.mail.hostinger.com
+~all`) y su DMARC se quedan como están. El DKIM de Resend va en `resend._domainkey`, que es un
+nombre propio de Resend y no choca con el DKIM que ya tenga el correo de Hostinger.
+
+1. En Resend → *Domains* → *Add Domain*, escribe `dinamorentacar.com`, elige la región (la más cercana
+   a los destinatarios; por ejemplo `us-east-1`) y pulsa *Add*.
+2. Abre la pestaña *Records* del dominio. Resend da tres registros: un MX en `send`
+   (`feedback-smtp.<región>.amazonses.com`, prioridad 10), un TXT en `send` (SPF
+   `v=spf1 include:amazonses.com ~all`) y un TXT en `resend._domainkey` (la clave DKIM `p=…`). Copia
+   los valores tal como los da Resend; no los escribas a mano.
+3. Añádelos en Hostinger: hPanel → *Dominios* → `dinamorentacar.com` → *DNS / Nameservers* →
+   *Administrar registros DNS*. En el campo *Nombre* pon solo la parte delante del dominio (`send` o
+   `resend._domainkey`): Hostinger le añade el dominio. No crees un TXT en la raíz ni cambies ningún
+   MX que ya exista.
+4. Vuelve a Resend y pulsa *Verify DNS Records*. El estado pasa a `verified`; suele tardar menos de
+   15 min, y hasta 72 h si el DNS tarda en propagar. Si no verifica, el panel señala el registro que
+   falla; pasadas 72 h se puede pulsar *Restart verification*.
+5. Para verlo desde fuera: `dig +short TXT resend._domainkey.dinamorentacar.com` y
+   `dig +short MX send.dinamorentacar.com` deben devolver los valores de Resend (o usar la herramienta
+   <https://dns.email/> que enlaza Resend).
+6. Mientras el dominio no esté `verified`, Resend rechaza los envíos con HTTP 403 y el log del cron
+   dice `El aviso por correo falló: HTTP 403`. Con el dominio verificado, el `curl` de prueba del
+   punto 4 de §8.3 devuelve `200` con `id`.
+
+### 8.3 Cómo comprobarlo sin esperar al cron
 
 **1. Que los tres nombres existan** (no lee ni imprime valores):
 
