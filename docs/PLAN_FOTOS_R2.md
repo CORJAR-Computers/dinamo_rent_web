@@ -430,6 +430,13 @@ correo. Si el proveedor falla o falta configuración, la fila queda sin marca y 
 columna llega con la migración `20261215000000_reservation_aviso_tope_en`, que se aplica **antes** de
 desplegar el código.
 
+**Vigilante de tareas programadas:** las tres tareas `/api/cron/*` guardan su última ejecución en
+`cron_ejecuciones` (`ultimaEn`, `ok`, `error`) y `GET /api/cron/vigilante` (`0 9 * * *`) avisa por
+correo con la misma configuración de Resend si una falló, si lleva más de 26 h sin correr o si no
+tiene registro. Migración `20261216000000_cron_ejecuciones`, previa al código. Cubierto por
+`tests/cron.vigilante.test.ts` (alerta por fallo, atraso, borde de 26 h, sin registro, correo y
+registro de ejecución) y `tests/vercel.crons.test.ts`.
+
 Lo que cambia es el orden: primero se borran los objetos en R2 y después se anulan las columnas. Si el
 borrado falla, la fila se queda como está y se reintenta. El script previsto para la Fase 6,
 `scripts/purgar-fotos-expediente.mjs` (todavía no está en este árbol), conserva su contrato: simulación

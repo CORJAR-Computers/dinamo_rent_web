@@ -374,6 +374,18 @@ model RateLimitCounter {
   @@map("rate_limit_counters")
 }
 
+/// Última ejecución de cada tarea programada (`/api/cron/*`).
+/// La escribe la propia tarea al terminar; `GET /api/cron/vigilante` la lee
+/// una vez al día y avisa por correo si una falló o dejó de correr.
+model CronEjecucion {
+  tarea    String   @id
+  ultimaEn DateTime
+  ok       Boolean  @default(false)
+  error    String?
+
+  @@map("cron_ejecuciones")
+}
+
 model SyncLog {
   id        String     @id @default(cuid())
   entity    SyncEntity

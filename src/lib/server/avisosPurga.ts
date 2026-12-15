@@ -1,4 +1,5 @@
 import type { AvisoTope } from "./purgaFotos.js";
+import { enviarCorreoResend } from "./correoResend.js";
 
 /**
  * Aviso por correo al mostrador cuando el tope de la purga va a borrar fotos.
@@ -20,8 +21,6 @@ import type { AvisoTope } from "./purgaFotos.js";
  *  - `AVISO_PURGA_FROM`: remitente verificado, p. ej. `Dynamo <avisos@dominio>`.
  *  - `AVISO_PURGA_EMAIL`: destinatario; admite varios separados por coma.
  */
-
-const URL_RESEND = "https://api.resend.com/emails";
 
 /** Días de aviso antes del tope. Debe coincidir con el cron. */
 const DIAS_AVISO = 30;
@@ -62,40 +61,5 @@ export async function enviarAvisoPurga(
   fetchImpl: typeof fetch = fetch,
 ): Promise<boolean> {
   if (aviso.total < 1) return false;
-
-  const clave = process.env.RESEND_API_KEY?.trim();
-  const de = process.env.AVISO_PURGA_FROM?.trim();
-  const para = (process.env.AVISO_PURGA_EMAIL ?? "")
-    .split(",")
-    .map((correo) => correo.trim())
-    .filter((correo) => correo.length > 0);
-
-  if (!clave || !de || para.length === 0) {
-    console.warn(
-      "[Purga Fotos] Aviso por correo sin configurar: faltan RESEND_API_KEY, AVISO_PURGA_FROM o AVISO_PURGA_EMAIL.",
-    );
-    return false;
-  }
-
-  const { subject, text } = textoAvisoPurga(aviso);
-
-  try {
-    const respuesta = await fetchImpl(URL_RESEND, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${clave}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ from: de, to: para, subject, text }),
-    });
-
-    if (!respuesta.ok) {
-      console.error(`[Purga Fotos] El aviso por correo falló: HTTP ${respuesta.status}.`);
-      return false;
-    }
-    return true;
-  } catch (err) {
-    console.error("[Purga Fotos] El aviso por correo falló:", err);
-    return false;
-  }
+  return enviarCorreoResend(textoAvisoPurga(aviso), "Purga Fotos", fetchImpl);
 }

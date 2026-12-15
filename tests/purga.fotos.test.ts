@@ -26,7 +26,8 @@ import { crearPrismaFalso, type Fila } from "./helpers/fakePrisma.js";
 
 const { crudo, store, escrituras, limpiar } = crearPrismaFalso();
 
-vi.mock("#lib/server/db.js", () => ({ dbSinPii: crudo }));
+// La purga lee con `dbSinPii` y registra la ejecución con `db` (mismo almacén).
+vi.mock("#lib/server/db.js", () => ({ db: crudo, dbSinPii: crudo }));
 
 const { GET, config } =
   (await import("../src/routes/api/cron/purgar-fotos/+server.js")) as unknown as {
@@ -1086,6 +1087,40 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(body.purgadas).toBe(1);
     expect(store.reservations[1].docPhotoUrl).toBe("");
     expect(sinFotos(store.reservations[2])).toBe(true);
+  });
+});
+
+describe("GET /api/cron/purgar-fotos — registro de la ejecución", () => {
+  it("deja la última ejecución correcta en cron_ejecuciones", async () => {
+    store.reservations.push(reserva({ ...FOTOS }));
+
+    const { status } = await correr();
+
+    expect(status).toBe(200);
+    expect(store.cronEjecuciones).toHaveLength(1);
+    expect(store.cronEjecuciones[0]).toMatchObject({
+      tarea: "purgar-fotos",
+      ok: true,
+      error: null,
+    });
+    expect(store.cronEjecuciones[0].ultimaEn).toBeInstanceOf(Date);
+  });
+
+  it("registra el fallo cuando la corrida termina en 500", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    store.reservations.push(reserva({ ...FOTOS }));
+    vi.spyOn(crudo.reservation, "count").mockRejectedValueOnce(new Error("base caída"));
+
+    const { status, body } = await correr();
+
+    expect(status).toBe(500);
+    expect(body.ok).toBe(false);
+    expect(store.cronEjecuciones).toHaveLength(1);
+    expect(store.cronEjecuciones[0]).toMatchObject({
+      tarea: "purgar-fotos",
+      ok: false,
+      error: "base caída",
+    });
   });
 });
 

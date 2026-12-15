@@ -1,7 +1,8 @@
 import type { RequestHandler } from "./$types";
-import { dbSinPii } from "#lib/server/db.js";
+import { db, dbSinPii } from "#lib/server/db.js";
 import { isCronAuthorized } from "#lib/server/cronAuth.js";
 import { enviarAvisoPurga } from "#lib/server/avisosPurga.js";
+import { registrarEjecucion } from "#lib/server/cronEjecuciones.js";
 import {
   avisarTope,
   corteDeRetencion,
@@ -161,6 +162,8 @@ export const GET: RequestHandler = async ({ request, url }) => {
       );
     }
 
+    await registrarEjecucion(db, "purgar-fotos", { ok: true });
+
     return Response.json({
       ok: true,
       timestamp: new Date().toISOString(),
@@ -186,6 +189,10 @@ export const GET: RequestHandler = async ({ request, url }) => {
     });
   } catch (err) {
     console.error("[Cronjob Purga Fotos Error]:", err);
+    await registrarEjecucion(db, "purgar-fotos", {
+      ok: false,
+      error: (err as Error).message,
+    });
     return Response.json(
       { ok: false, error: (err as Error).message },
       { status: 500 },

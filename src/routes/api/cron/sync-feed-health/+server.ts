@@ -2,6 +2,8 @@ import type { RequestHandler } from './$types';
 import { isCronAuthorized } from '#lib/server/cronAuth.js';
 import { estadoFeed, registrarSaludFeed } from '#lib/server/feedHealth.js';
 import { vigilarPadron } from '#lib/server/padron.js';
+import { db } from '#lib/server/db.js';
+import { registrarEjecucion } from '#lib/server/cronEjecuciones.js';
 
 /**
  * Comprobación periódica del feed `GET /api/sync/events` (una vez al día).
@@ -36,15 +38,24 @@ export const GET: RequestHandler = async ({ request, url }) => {
 
 		if (!estado.ok) {
 			console.error('[Feed] La comprobación periódica no puede leer el feed:', estado.probeError);
+			await registrarEjecucion(db, 'sync-feed-health', {
+				ok: false,
+				error: estado.probeError ?? 'El feed de eventos no responde.'
+			});
 			return Response.json(
 				{ ok: false, error: 'El feed de eventos no responde.', feed: estado, padron },
 				{ status: 503 }
 			);
 		}
 
+		await registrarEjecucion(db, 'sync-feed-health', { ok: true });
 		return Response.json({ ok: true, feed: estado, padron });
 	} catch (e) {
 		console.error('[Feed] Error en la comprobación periódica:', e);
+		await registrarEjecucion(db, 'sync-feed-health', {
+			ok: false,
+			error: (e as Error).message
+		});
 		return Response.json(
 			{ ok: false, error: 'Error interno del servidor. Intenta de nuevo.' },
 			{ status: 500 }

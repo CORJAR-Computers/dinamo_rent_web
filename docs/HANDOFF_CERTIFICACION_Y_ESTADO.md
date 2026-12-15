@@ -487,3 +487,36 @@ caída).
 
 El contrato del envío está cubierto sin red por `tests/avisosPurga.test.ts` (proveedor, varios
 destinatarios, sin configuración, HTTP no ok y red caída).
+
+### 8.4 Vigilante de las tareas programadas
+
+Las tres tareas programadas (`purgar-fotos` 06:00 UTC, `sync-feed-health` 07:00 UTC y
+`p2p-check-pending` 08:00 UTC) guardan su última ejecución en la tabla `cron_ejecuciones`
+(una fila por tarea: `ultimaEn`, `ok` y `error`). La escribe la propia tarea al terminar y, si
+falla la escritura del registro, la tarea responde igual: el registro no la tumba.
+
+Qué cuenta como fallo en cada tarea: en `purgar-fotos` y `p2p-check-pending`, una excepción que
+termina la ruta en 500; en `sync-feed-health`, el 503 porque el feed no responde; y en
+`p2p-check-pending`, además, cualquier error por pago o por actualización de token que la ruta
+devuelve dentro de un 200 (`results` con `error` o `expirationErrors`). Un pago que sigue
+`PENDIENTE` en la pasarela sin error no es un fallo.
+
+`GET /api/cron/vigilante` (`0 9 * * *`, 09:00 UTC) corre después de las tres. Revisa la última
+fila de cada tarea y avisa por correo si:
+
+- la última ejecución falló (`ok: false`), con el mensaje de error;
+- la última ejecución correcta tiene más de **26 h** (la tarea no se disparó);
+- la tarea no tiene ningún registro (nunca corrió desde que existe la tabla).
+
+El aviso usa la misma configuración de Resend de §8.1 (`RESEND_API_KEY`, `AVISO_PURGA_FROM`,
+`AVISO_PURGA_EMAIL`): no añade variables nuevas. Sin problemas no manda correo y la respuesta trae
+`alertas: []` y `avisoEnviado: false`. Con problemas la respuesta es 200 con la lista `alertas`
+(tarea, motivo, última ejecución, error) y `avisoEnviado: true` solo si Resend aceptó el mensaje.
+La migración `20261216000000_cron_ejecuciones` crea la tabla y se aplica antes de desplegar el código.
+
+Tirada manual del vigilante (no manda correo si no hay alertas):
+
+```bash
+curl -s -H "Authorization: Bearer $CRON_SECRET" \
+  "https://www.dinamorentacar.co/api/cron/vigilante"
+```
