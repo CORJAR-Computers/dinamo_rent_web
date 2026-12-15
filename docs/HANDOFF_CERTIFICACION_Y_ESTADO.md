@@ -520,3 +520,43 @@ Tirada manual del vigilante (no manda correo si no hay alertas):
 curl -s -H "Authorization: Bearer $CRON_SECRET" \
   "https://www.dinamorentacar.co/api/cron/vigilante"
 ```
+
+**Cómo desplegarlo** (en este orden; el build de Vercel **no** aplica migraciones):
+
+1. **Aplicar la migración antes del código.** En una terminal con `DIRECT_URL` apuntando a la
+   conexión directa de producción (Neon sin `-pooler`):
+   ```bash
+   npx prisma migrate status    # muestra si falta 20261216000000_cron_ejecuciones
+   npx prisma migrate deploy    # crea la tabla cron_ejecuciones
+   npx prisma migrate status    # debe decir "Database schema is up to date"
+   ```
+   La migración solo crea la tabla, sin backfill. El código anterior la ignora, así que se puede
+   aplicar antes de fusionar sin romper nada. Si se despliega el código sin la tabla, las tres
+   tareas y el vigilante fallan al escribir o leer `cron_ejecuciones`.
+   Comprobación opcional en la consola SQL de Neon:
+   ```sql
+   SELECT column_name FROM information_schema.columns
+   WHERE table_name = 'cron_ejecuciones' ORDER BY ordinal_position;
+   ```
+2. **Fusionar el PR #130.** Confirma antes que las variables de §8.1 (`RESEND_API_KEY`,
+   `AVISO_PURGA_FROM`, `AVISO_PURGA_EMAIL`) están en Production y que `CRON_SECRET` sigue ahí.
+   Pasa el PR de borrador a «ready»: el repo lo fusiona solo cuando el Check queda verde (o
+   fusiónalo a mano si usa `no-automerge`). Vercel despliega `main` solo. Si las variables se
+   añaden después del despliegue, hay que redesplegar (§8.1).
+3. **Comprobar el vigilante.** Espera a que las tres tareas hayan corrido una vez con la versión
+   nueva (06:00, 07:00 y 08:00 UTC) y llama a la ruta del paso anterior:
+   - Respuesta `200` con `alertas: []` y `avisoEnviado: false`: todo corrió bien.
+   - `alertas` con `motivo: "sin_ejecucion"` los primeros días: normal si una tarea aún no ha
+     corrido con la versión nueva; desaparece tras su primera corrida.
+   - `motivo: "fallo"`: la última ejecución de esa tarea terminó con error; el mensaje está en
+     `error` y en *Logs* de Vercel.
+   - `motivo: "atrasada"`: esa tarea lleva más de 26 h sin una ejecución correcta.
+   - Con alertas y el correo configurado, `avisoEnviado: true` y el correo llega a
+     `AVISO_PURGA_EMAIL`; Resend lo muestra en *Emails*. Sin configuración, `avisoEnviado: false`
+     y queda el aviso `[Cron Vigilante] Aviso por correo sin configurar…` en el log.
+   Para ver el registro directo, en la consola SQL de Neon:
+   ```sql
+   SELECT tarea, "ultimaEn", ok, error FROM cron_ejecuciones ORDER BY tarea;
+   ```
+   Reversa: la migración es aditiva y el código anterior ignora la tabla, así que no hace falta
+deshacerla; si se revierte el merge, la tabla se queda sin estorbar.
