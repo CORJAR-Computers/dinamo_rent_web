@@ -411,30 +411,26 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
           });
         }
 
-        // Reintento de un ACK ya aplicado sin devolución nueva: el vínculo y el
-        // cliente ya están escritos. No se reescribe `syncedAt` ni se duplica
-        // la línea de bitácora. Si llega una devolución que aún no consta, sigue
-        // adelante para registrarla.
-        if (res.synced && refActual === desktopRef && !(devueltoAt && !res.returnedAt)) {
-          return Response.json({
-            ok: true,
-            message: 'Reserva ya sincronizada',
-            desktopRef,
-            desktopCustomerId: idClienteMostrador,
-            returnedAt: res.returnedAt?.toISOString() ?? null,
+        // Reintento de un ACK ya aplicado sin devolución nueva: no se reescribe la
+        // reserva ni se duplica su línea de bitácora, pero sí se intenta reparar el
+        // vínculo del cliente si todavía está vacío (o dejar rastro si apunta a
+        // otro id). Si llega una devolución que aún no consta, sigue adelante para
+        // guardarla y registrar la sincronización.
+        const yaSincronizada =
+          res.synced && refActual === desktopRef && !(devueltoAt && !res.returnedAt);
+
+        if (!yaSincronizada) {
+          await db.reservation.update({
+            where: { id: entityId },
+            data: {
+              synced: true,
+              syncedAt: new Date(),
+              desktopRef,
+              // La primera devolución gana; el 409 inmutable ya cubrió el resto.
+              ...(devueltoAt && !res.returnedAt ? { returnedAt: devueltoAt } : {}),
+            },
           });
         }
-
-        await db.reservation.update({
-          where: { id: entityId },
-          data: {
-            synced: true,
-            syncedAt: new Date(),
-            desktopRef,
-            // La primera devolución gana; el 409 inmutable ya cubrió el resto.
-            ...(devueltoAt && !res.returnedAt ? { returnedAt: devueltoAt } : {}),
-          },
-        });
 
         // Si el software de escritorio envió el id_cliente de Firebird, vincular al
         // cliente maestro. Mismo criterio que en el ACK de CUSTOMER: un cliente ya
@@ -459,7 +455,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
                 message: `ACK rechazado para el cliente web ${res.customerId}: ya estaba vinculado a ${cliente.desktopId} y llegó ${idClienteMostrador} (reserva ${res.code})`,
               },
             });
-          } else if (cliente) {
+          } else if (cliente && cliente.desktopId === null) {
             await db.customer.update({
               where: { id: res.customerId },
               data: {
@@ -468,6 +464,16 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
               },
             });
           }
+        }
+
+        if (yaSincronizada) {
+          return Response.json({
+            ok: true,
+            message: 'Reserva ya sincronizada',
+            desktopRef,
+            desktopCustomerId: idClienteMostrador,
+            returnedAt: res.returnedAt?.toISOString() ?? null,
+          });
         }
 
         await db.syncLog.create({

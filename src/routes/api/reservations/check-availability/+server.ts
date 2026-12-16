@@ -4,6 +4,7 @@ import { rentalWindow } from '#lib/utils/rentalDays.js';
 import {
   CAMPOS_OCUPANTE,
   contarSolapes,
+  horaDe,
   whereOcupantes,
   ymdDe,
 } from '#lib/server/disponibilidad.js';
@@ -21,8 +22,8 @@ export const GET: RequestHandler = async ({ url }) => {
     const vehicleId = url.searchParams.get('vehicleId');
     const pickupDate = url.searchParams.get('pickupDate');
     const returnDate = url.searchParams.get('returnDate');
-    const pickupTime = url.searchParams.get('pickupTime') || '10:00';
-    const returnTime = url.searchParams.get('returnTime') || '10:00';
+    const pickupTime = horaDe(url.searchParams.get('pickupTime'));
+    const returnTime = horaDe(url.searchParams.get('returnTime'));
 
     if (!vehicleId || !pickupDate || !returnDate) {
       return Response.json(

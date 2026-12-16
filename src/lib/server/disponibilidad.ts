@@ -21,7 +21,8 @@ export const ESTADOS_QUE_OCUPAN = ['CONFIRMADA', 'PAGADA', 'EN_CURSO'] as const;
 const DIA_MS = 24 * 60 * 60 * 1000;
 const HORA_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-function horaDe(valor: string | null | undefined): string {
+/** Hora `HH:MM` válida o el valor por defecto `10:00`, igual que al crear la reserva. */
+export function horaDe(valor: string | null | undefined): string {
   return HORA_PATTERN.test(String(valor ?? '')) ? String(valor) : '10:00';
 }
 

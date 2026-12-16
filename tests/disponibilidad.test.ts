@@ -155,6 +155,34 @@ describe('GET /api/reservations/check-availability — mismas horas que la reser
 		expect(body.activeReservationsCount).toBe(1);
 	});
 
+	it('una hora inválida usa el mismo 10:00 por defecto que la creación de la reserva', async () => {
+		// pickupTime inválido -> 10:00; con devolución a las 14:00 no choca con 08:00-10:00.
+		const pickupInvalido = await consultar({
+			pickupDate: '2026-12-01',
+			returnDate: '2026-12-01',
+			pickupTime: 'no-es-hora',
+			returnTime: '14:00'
+		});
+		const bodyPickup = (await pickupInvalido.json()) as Obj;
+
+		expect(pickupInvalido.status).toBe(200);
+		expect(bodyPickup.available).toBe(true);
+		expect(bodyPickup.activeReservationsCount).toBe(0);
+
+		// returnTime inválido -> 10:00; la ventana 08:00-10:00 sí choca con la existente.
+		const returnInvalido = await consultar({
+			pickupDate: '2026-12-01',
+			returnDate: '2026-12-01',
+			pickupTime: '08:00',
+			returnTime: 'no-es-hora'
+		});
+		const bodyReturn = (await returnInvalido.json()) as Obj;
+
+		expect(returnInvalido.status).toBe(200);
+		expect(bodyReturn.available).toBe(false);
+		expect(bodyReturn.activeReservationsCount).toBe(1);
+	});
+
 	it('rechaza una devolución que no es posterior a la entrega', async () => {
 		const res = await consultar({
 			pickupDate: '2026-12-01',

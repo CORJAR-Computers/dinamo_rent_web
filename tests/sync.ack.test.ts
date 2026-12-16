@@ -129,7 +129,7 @@ describe('POST /api/sync — el ACK confirma el vínculo, no lo reasigna', () =>
 		expect(String(log.message)).toContain('RES-FB-99');
 	});
 
-	it('un reintento de un ACK ya sincronizado no reescribe la reserva ni duplica la bitácora', async () => {
+	it('un reintento de un ACK ya sincronizado repara el vínculo vacío del cliente sin reescribir la reserva ni duplicar la bitácora', async () => {
 		state.reserva = reserva({ desktopRef: 'RES-FB-42', synced: true, returnedAt: null });
 
 		const res = await ack({
@@ -144,7 +144,30 @@ describe('POST /api/sync — el ACK confirma el vínculo, no lo reasigna', () =>
 		expect(body.ok).toBe(true);
 		expect(body.message).toBe('Reserva ya sincronizada');
 		expect(body.desktopRef).toBe('RES-FB-42');
+		expect(body.desktopCustomerId).toBe(7);
 		expect(body.returnedAt).toBeNull();
+		expect(state.updates).toHaveLength(0);
+		// El cliente no tenía vínculo: se repara sin duplicar la bitácora de la reserva.
+		expect(state.customerUpdates).toHaveLength(1);
+		expect(state.customerUpdates[0].data).toMatchObject({
+			desktopId: 7,
+			syncedWithDesktop: true
+		});
+		expect(state.logs).toHaveLength(0);
+	});
+
+	it('un reintento no reescribe el cliente si ya está vinculado al mismo id', async () => {
+		state.reserva = reserva({ desktopRef: 'RES-FB-42', synced: true, returnedAt: null });
+		state.cliente = cliente({ desktopId: 7 });
+
+		const res = await ack({
+			entity: 'RESERVATION',
+			entityId: 'res_1',
+			desktopRef: 'RES-FB-42',
+			desktopCustomerId: '7'
+		});
+
+		expect(res.status).toBe(200);
 		expect(state.updates).toHaveLength(0);
 		expect(state.customerUpdates).toHaveLength(0);
 		expect(state.logs).toHaveLength(0);
