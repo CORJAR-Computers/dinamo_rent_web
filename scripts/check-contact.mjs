@@ -2,9 +2,9 @@
 /**
  * Guardia de constantes de contacto.
  *
- * Falla (exit 1) si un teléfono de la empresa o un enlace wa.me hardcodeado
- * aparece fuera de src/lib/data/contact.ts, para que los datos de contacto
- * tengan una única fuente de verdad.
+ * Falla (exit 1) si un teléfono de la empresa, un enlace tel:, un teléfono
+ * fijo o un enlace wa.me hardcodeado aparece fuera de src/lib/data/contact.ts,
+ * para que los datos de contacto tengan una única fuente de verdad.
  *
  * Reglas:
  *  0. El escaneo cubre .ts/.svelte/.js/.mjs/.html/.css/.json y también
@@ -46,6 +46,11 @@
  *     el CTE norm(key, canonical)) debe seguir a PICKUP_LOCATIONS: cada
  *     valor canónico del CTE legacy ∈ lista y los literales DEFAULT de los
  *     coalesce = PICKUP_LOCATIONS[0].
+ * 10. En src/ fuera de contact.ts no puede haber un enlace `tel:` literal
+ *     (ni siquiera un número de ejemplo): los enlaces telefónicos se construyen
+ *     con telLink() de contact.ts. Tampoco un teléfono fijo colombiano
+ *     (indicativo 601–608 o el antiguo 1, con 7 dígitos), porque el comprobante
+ *     llegó a mostrar un número fijo de ejemplo.
  *
  * Uso: npm run check:contact   (también corre dentro de npm run check)
  */
@@ -121,6 +126,14 @@ const phonePatterns = phones.map((phone) => {
 });
 
 const WA_LITERAL = /wa\.me\/\d{7,}/g;
+
+// Regla 10: enlace `tel:` literal y teléfonos fijos colombianos.
+// `(?<![\w-])` evita confundir «hotel:» o «data-tel:» con un enlace tel:.
+const TEL_LITERAL = /(?<![\w-])tel:/gi;
+// Fijo con indicativo: +57 605 123 4567, (605) 123-4567, 6012345678, etc.
+// El indicativo 60[1-8] (o el antiguo 1) y 7 dígitos que no empiezan por 0.
+const LANDLINE_LITERAL =
+  /(?:\(?\+?57\)?[\s.()-]*)?(?:\(?60[1-8]\)?|\(?1\)?)[\s.-]*[2-9]\d{2}[\s.-]*\d{4}\b/g;
 
 // Regla 8: dirección de la oficina solo en contact.ts e index.html (el bucle
 // salta ambos: contact.ts por su continue y index.html por la regla 7).
@@ -242,6 +255,29 @@ for (const rel of files) {
         line: lineOf(text, m.index),
         rule: 'enlace wa.me hardcodeado',
         detail: snippet(text, m.index)
+      });
+    }
+
+    // Regla 10: los enlaces tel: y los teléfonos fijos salen de contact.ts.
+    TEL_LITERAL.lastIndex = 0;
+    let t;
+    while ((t = TEL_LITERAL.exec(text)) !== null) {
+      push({
+        rel,
+        line: lineOf(text, t.index),
+        rule: 'enlace tel: fuera de contact.ts',
+        detail: snippet(text, t.index)
+      });
+    }
+
+    LANDLINE_LITERAL.lastIndex = 0;
+    let l;
+    while ((l = LANDLINE_LITERAL.exec(text)) !== null) {
+      push({
+        rel,
+        line: lineOf(text, l.index),
+        rule: 'teléfono fijo fuera de contact.ts',
+        detail: snippet(text, l.index)
       });
     }
 
@@ -666,7 +702,15 @@ if (errors.length > 0) {
     console.error(`  ${e.rel}:${e.line}  [${e.rule}]`);
     console.error(`      ${e.detail}\n`);
   }
-  if (errors.some((e) => e.rule.includes('teléfono') || e.rule.includes('wa.me'))) {
+  if (
+    errors.some(
+      (e) =>
+        e.rule.includes('teléfono') ||
+        e.rule.includes('wa.me') ||
+        e.rule.includes('tel:') ||
+        e.rule.includes('fijo')
+    )
+  ) {
     console.error('Mueve el número a src/lib/data/contact.ts y usa telLink()/whatsappLink()/whatsappLinkFor().');
   }
   if (errors.some((e) => e.rule.includes('PICKUP_LOCATIONS[0]') || e.rule.includes('default de pickupLocation'))) {
@@ -697,6 +741,7 @@ if (errors.length > 0) {
 }
 
 console.log(`✓ Guardia de contacto OK: ${scanned} archivos revisados, ${phones.length} teléfonos vigilados en ${CONTACT_FILE}.`);
+console.log('  Sin enlaces tel: literales ni teléfonos fijos en src/ fuera de contact.ts.');
 console.log('  Defaults de ubicación (schema.prisma + API) = PICKUP_LOCATIONS[0].');
 console.log('  Defaults de horario (schema.prisma + API) ∈ TIME_OPTIONS del buscador.');
 console.log('  PICKUP_LOCATIONS íntegra: sin duplicados ni vacíos (selects de lugar opcionales, siempre sincronizados).');  console.log('  Enlaces e ids de sección → sin literales en src/ fuera de sections.ts (getElementById incluido).');
