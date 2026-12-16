@@ -5,6 +5,13 @@ import { enviarAvisoCron } from "#lib/server/avisosCron.js";
 import { revisarTareas, UMBRAL_ALERTA_HORAS } from "#lib/server/cronEjecuciones.js";
 
 /**
+ * Límite de la invocación. El vigilante solo lee `cron_ejecuciones` y, como
+ * mucho, hace un POST a Resend; 10 s sobran y evitan que una respuesta lenta
+ * del proveedor retenga la función hasta el tope de la plataforma.
+ */
+export const config = { maxDuration: 10 };
+
+/**
  * Vigilante de las tareas programadas (`vercel.json`, `0 9 * * *`).
  *
  * Corre una hora después de la última tarea del día (la sonda P2P, 08:00 UTC).

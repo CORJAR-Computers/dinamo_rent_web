@@ -368,10 +368,13 @@ Se fijan en **Production** (el cron solo corre ahí). No hacen falta en Preview 
   despliegue, no el del panel.
 - El correo solo sale si hay reservas en la ventana de aviso (`avisoTope > 0`) y la corrida **no** es
   una simulación. Que no llegue correo con `avisoTope: 0` no es un fallo: no hay nada que avisar.
-- Cada reserva se avisa **una sola vez**. Tras un envío correcto queda marcada con `avisoTopeEn` y las
-  corridas siguientes no la repiten. Si el envío falla o falta configuración, no se marca y se
-  reintenta al día siguiente. La simulación no marca nada, y `avisoTope` cuenta solo las que aún no se
-  avisaron.
+- Cada reserva se avisa **una sola vez**. Antes de enviar, la corrida reclama las reservas marcando
+  `avisoTopeEn` de forma atómica: si dos ejecuciones se solapan, solo la que reclama todas manda el
+  correo y la otra no envía nada y suelta lo que hubiera reclamado. Si falta configuración, no se
+  reclama nada. Si el envío falla, el reclamo se suelta (`avisoTopeEn` vuelve a `NULL`) y se reintenta
+  al día siguiente. Si una corrida muere entre la marca y el envío, la marca vence en una hora, muy
+  antes de la corrida diaria siguiente, que reclama la reserva y la avisa. La simulación no marca
+  nada, y `avisoTope` cuenta solo las que aún no se avisaron.
 
 **Cómo añadirlas con la CLI.** El proyecto ya está vinculado (`.vercel/project.json`) y la sesión debe
 ser la del equipo dueño del proyecto; `vercel whoami` lo dice. Cada comando pide el valor por teclado,

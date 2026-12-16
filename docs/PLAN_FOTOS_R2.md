@@ -424,11 +424,12 @@ respuesta JSON. La respuesta del cron añade `avisoEnviado`. Si falta configurac
 falla o la corrida es una simulación, no se manda nada y el cron sigue: la purga nunca depende del
 correo.
 
-Cada reserva se avisa **una sola vez**: cuando el envío sale bien, el cron escribe `avisoTopeEn` en la
-fila y `avisarTope` excluye las ya marcadas, así que la corrida del día siguiente no repite el mismo
-correo. Si el proveedor falla o falta configuración, la fila queda sin marca y se reintenta. La
-columna llega con la migración `20261215000000_reservation_aviso_tope_en`, que se aplica **antes** de
-desplegar el código.
+Cada reserva se avisa **una sola vez**: antes de enviar, el cron reclama la fila escribiendo
+`avisoTopeEn` de forma atómica, y `avisarTope` excluye las ya reclamadas o avisadas, así que la
+corrida del día siguiente y otra corrida solapada no repiten el mismo correo. Si falta
+configuración no se reclama nada; si el proveedor falla, el reclamo se suelta y se reintenta; si la corrida muere a mitad, la marca
+vence a la hora, siempre antes de la corrida diaria siguiente, que reclama la fila y la avisa. La columna llega con la migración
+`20261215000000_reservation_aviso_tope_en`, que se aplica **antes** de desplegar el código.
 
 **Vigilante de tareas programadas:** las tres tareas `/api/cron/*` guardan su última ejecución en
 `cron_ejecuciones` (`ultimaEn`, `ok`, `error`) y `GET /api/cron/vigilante` (`0 9 * * *`) avisa por

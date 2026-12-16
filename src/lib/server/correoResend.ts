@@ -14,17 +14,28 @@
 
 const URL_RESEND = "https://api.resend.com/emails";
 
-export async function enviarCorreoResend(
-  mensaje: { subject: string; text: string },
-  etiqueta: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<boolean> {
+function leerConfig(): { clave?: string; de?: string; para: string[] } {
   const clave = process.env.RESEND_API_KEY?.trim();
   const de = process.env.AVISO_PURGA_FROM?.trim();
   const para = (process.env.AVISO_PURGA_EMAIL ?? "")
     .split(",")
     .map((correo) => correo.trim())
     .filter((correo) => correo.length > 0);
+  return { clave, de, para };
+}
+
+/** `true` si están las tres variables que hacen falta para enviar. */
+export function correoConfigurado(): boolean {
+  const { clave, de, para } = leerConfig();
+  return Boolean(clave && de && para.length > 0);
+}
+
+export async function enviarCorreoResend(
+  mensaje: { subject: string; text: string },
+  etiqueta: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  const { clave, de, para } = leerConfig();
 
   if (!clave || !de || para.length === 0) {
     console.warn(

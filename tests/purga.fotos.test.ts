@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DIAS_RETENCION_FOTOS,
   DIAS_RETENCION_MAXIMA,
+  RECLAMO_AVISO_MS,
   corteDeRetencion,
   corteDelTope,
   wherePurgable,
@@ -684,7 +685,7 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(fallida.body.avisoTope).toBe(1);
     expect(fallida.body.avisoEnviado).toBe(false);
     expect(envios).toHaveLength(1);
-    expect(store.reservations[0].avisoTopeEn).toBeUndefined();
+    expect(store.reservations[0].avisoTopeEn).toBeNull();
 
     // Segundo intento: ahora sí sale y queda marcada.
     const buena = await correr();
@@ -697,6 +698,123 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     const ultima = await correr();
     expect(ultima.body.avisoTope).toBe(0);
     expect(envios).toHaveLength(2);
+  });
+
+  it("dos ejecuciones solapadas no mandan dos veces el aviso", async () => {
+    process.env.RESEND_API_KEY = "re_de_pruebas";
+    process.env.AVISO_PURGA_FROM = "Dynamo <avisos@example.com>";
+    process.env.AVISO_PURGA_EMAIL = "mostrador@example.com";
+    const envios: string[] = [];
+    let empezarEnvio!: () => void;
+    let soltarEnvio!: () => void;
+    const envioEmpezado = new Promise<void>((resolver) => (empezarEnvio = resolver));
+    const envioSuelto = new Promise<void>((resolver) => (soltarEnvio = resolver));
+    vi.stubGlobal("fetch", async (url: string, init: { body?: string }) => {
+      envios.push(String(init.body));
+      empezarEnvio();
+      await envioSuelto;
+      return new Response(null, { status: 200 });
+    });
+
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-AVISO-SOLAPADO",
+        status: "EN_CURSO",
+        returnDate: hace(340),
+        returnedAt: null,
+      }),
+    );
+
+    // La primera corrida reclama la reserva y se queda esperando a Resend.
+    const primera = correr();
+    await envioEmpezado;
+
+    // Mientras tanto entra una segunda corrida: la reserva ya está reclamada.
+    const segunda = await correr();
+    expect(segunda.body.avisoTope).toBe(0);
+    expect(segunda.body.avisoEnviado).toBe(false);
+
+    soltarEnvio();
+    const finalPrimera = await primera;
+    expect(finalPrimera.body.avisoTope).toBe(1);
+    expect(finalPrimera.body.avisoEnviado).toBe(true);
+    expect(envios).toHaveLength(1);
+    expect(store.reservations[0].avisoTopeEn).toBeInstanceOf(Date);
+  });
+
+  it("la ventana de reclamo es más corta que la corrida diaria", () => {
+    // La corrida es cada 24 h: una ventana de una hora deja siempre libre una
+    // marca huérfana en la corrida siguiente.
+    expect(RECLAMO_AVISO_MS).toBeGreaterThan(0);
+    expect(RECLAMO_AVISO_MS).toBeLessThan(24 * 60 * 60 * 1000);
+  });
+
+  it("avisa al día siguiente de una reserva que quedó reclamada sin enviarse", async () => {
+    process.env.RESEND_API_KEY = "re_de_pruebas";
+    process.env.AVISO_PURGA_FROM = "Dynamo <avisos@example.com>";
+    process.env.AVISO_PURGA_EMAIL = "mostrador@example.com";
+    const envios: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: { body?: string }) => {
+      envios.push(String(init.body));
+      return new Response(null, { status: 200 });
+    });
+
+    // La corrida de ayer reclamó la fila y murió antes de mandar el correo.
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-AVISO-RECLAMO-HUERFANO",
+        status: "EN_CURSO",
+        returnDate: hace(340),
+        returnedAt: null,
+        avisoTopeEn: hace(25 / 24),
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.avisoTope).toBe(1);
+    expect(body.muestraAviso).toEqual(["DIN-AVISO-RECLAMO-HUERFANO"]);
+    expect(body.avisoEnviado).toBe(true);
+    expect(envios).toHaveLength(1);
+    expect(JSON.parse(envios[0]).text).toContain("- DIN-AVISO-RECLAMO-HUERFANO");
+    // La marca queda renovada con el envío de hoy: no se repite mañana.
+    expect(store.reservations[0].avisoTopeEn).toBeInstanceOf(Date);
+    expect(Date.now() - (store.reservations[0].avisoTopeEn as Date).getTime()).toBeLessThan(60_000);
+
+    const siguiente = await correr();
+    expect(siguiente.body.avisoTope).toBe(0);
+    expect(siguiente.body.avisoEnviado).toBe(false);
+    expect(envios).toHaveLength(1);
+  });
+
+  it("una marca reciente de otra corrida no se reclama hasta que vence", async () => {
+    process.env.RESEND_API_KEY = "re_de_pruebas";
+    process.env.AVISO_PURGA_FROM = "Dynamo <avisos@example.com>";
+    process.env.AVISO_PURGA_EMAIL = "mostrador@example.com";
+    const envios: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: { body?: string }) => {
+      envios.push(String(init.body));
+      return new Response(null, { status: 200 });
+    });
+
+    store.reservations.push(
+      reserva({
+        ...FOTOS,
+        code: "DIN-AVISO-RECLAMO-RECIENTE",
+        status: "EN_CURSO",
+        returnDate: hace(340),
+        returnedAt: null,
+        avisoTopeEn: new Date(Date.now() - 30 * 60 * 1000),
+      }),
+    );
+
+    const { body } = await correr();
+
+    expect(body.avisoTope).toBe(0);
+    expect(body.avisoEnviado).toBe(false);
+    expect(envios).toHaveLength(0);
   });
 
   it("sin configuración de correo no marca la reserva", async () => {
@@ -746,17 +864,25 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     expect(store.reservations[0].avisoTopeEn).toBeUndefined();
   });
 
-  it("avisa en el log si se marcan menos reservas de las que salieron en el correo", async () => {
+  it("avisa en el log y no manda correo si otra corrida reclama parte del aviso", async () => {
     process.env.RESEND_API_KEY = "re_de_pruebas";
     process.env.AVISO_PURGA_FROM = "Dynamo <avisos@example.com>";
     process.env.AVISO_PURGA_EMAIL = "mostrador@example.com";
     const avisos = vi.spyOn(console, "warn").mockImplementation(() => {});
-    // Mientras sale el correo, otra corrida marca una de las dos reservas: al
-    // llegar a `marcarAvisoTope` solo queda una sin marcar.
-    vi.stubGlobal("fetch", async () => {
-      store.reservations[0].avisoTopeEn = new Date();
+    const envios: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: { body?: string }) => {
+      envios.push(String(init.body));
       return new Response(null, { status: 200 });
     });
+    // Justo antes de que esta corrida reclame, otra ya marcó la primera fila:
+    // solo consigue reclamar una de las dos y no debe mandar el correo.
+    const original = crudo.reservation.updateMany;
+    crudo.reservation.updateMany = async (args) => {
+      crudo.reservation.updateMany = original;
+      // Marca ajena reciente, con otro instante que el de esta corrida.
+      store.reservations[0].avisoTopeEn = new Date(Date.now() - 5 * 60 * 1000);
+      return original(args);
+    };
 
     for (const code of ["DIN-MARCA-1", "DIN-MARCA-2"]) {
       store.reservations.push(
@@ -773,12 +899,16 @@ describe("GET /api/cron/purgar-fotos — qué se borra y qué no", () => {
     const { body } = await correr();
 
     expect(body.avisoTope).toBe(2);
-    expect(body.avisoEnviado).toBe(true);
-    expect(store.reservations.every((fila) => fila.avisoTopeEn instanceof Date)).toBe(true);
+    expect(body.avisoEnviado).toBe(false);
+    expect(envios).toHaveLength(0);
     const linea = avisos.mock.calls
       .map((llamada) => String(llamada[0]))
-      .find((texto) => texto.includes("solo se marcaron"));
-    expect(linea).toContain("solo se marcaron 1 de 2 reserva(s)");
+      .find((texto) => texto.includes("Otra corrida está enviando el aviso"));
+    expect(linea).toContain("1 de 2 reserva(s) reclamadas");
+    // La marca ajena se respeta y la que reclamó esta corrida se suelta: así
+    // la fila no queda retenida sin haberse avisado.
+    expect(store.reservations[0].avisoTopeEn).toBeInstanceOf(Date);
+    expect(store.reservations[1].avisoTopeEn).toBeNull();
   });
 
   it("no avisa fuera de la ventana ni después del tope", async () => {

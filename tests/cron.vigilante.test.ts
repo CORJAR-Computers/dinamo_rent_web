@@ -36,9 +36,10 @@ vi.mock("#lib/server/db.js", () => ({
   },
 }));
 
-const { GET } =
+const { GET, config } =
   (await import("../src/routes/api/cron/vigilante/+server.js")) as unknown as {
     GET: (ctx: unknown) => Promise<Response>;
+    config: { maxDuration: number };
   };
 const { registrarEjecucion, revisarTareas, UMBRAL_ALERTA_HORAS, TAREAS_CRON } =
   await import("../src/lib/server/cronEjecuciones.js");
@@ -304,6 +305,11 @@ describe("GET /api/cron/vigilante", () => {
 
     expect(status).toBe(500);
     expect(body.ok).toBe(false);
+  });
+
+  it("declara un maxDuration corto para leer y avisar", () => {
+    expect(config.maxDuration).toBeGreaterThanOrEqual(5);
+    expect(config.maxDuration).toBeLessThanOrEqual(60);
   });
 });
 
