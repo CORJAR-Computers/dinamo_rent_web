@@ -7,7 +7,12 @@
         formatDateTimePretty,
         textoDevolucionComprobante,
     } from "#lib/utils/formatters.js";
-    import { whatsappLink, CONTACT_PHONES, OFFICE_ADDRESS_CITY } from "#lib/data/contact.js";
+    import {
+        whatsappLink,
+        CONTACT_PHONES,
+        OFFICE_ADDRESS_CITY,
+        telLink,
+    } from "#lib/data/contact.js";
     import { FLEET_SECTION } from "#lib/data/sections.js";
     import { resolve } from "$app/paths";
 
@@ -184,17 +189,21 @@
 
     function getWhatsAppUrl(): string {
         if (!reservation) return "";
-        const text =
-            `*SOLICITUD DE RESERVA — DINAMO RENT A CAR*%0A` +
-            `📌 *Código:* ${reservation.code}%0A` +
-            `🚗 *Vehículo:* ${reservation.vehicle.name} (${reservation.vehicle.plate || "N/A"})%0A` +
-            `🗓 *Entrega:* ${formatDatePretty(reservation.pickupDate)}%0A` +
-            `🗓 *Devolución:* ${formatDatePretty(reservation.returnDate)}%0A` +
-            `⏱ *Duración:* ${reservation.days} día(s)%0A` +
-            `💰 *Total Pagado:* ${formatCurrency(reservation.totalAmount, "COP")}%0A` +
-            `✅ *Estado:* PAGADA (confirmado online)%0A%0A` +
-            `_He completado el check-in digital, firmado y pagado. Deseo recoger el vehículo en mostrador._`;
-        return whatsappLink(text);
+        const text = [
+            `*SOLICITUD DE RESERVA — DINAMO RENT A CAR*`,
+            `📌 *Código:* ${reservation.code}`,
+            `🚗 *Vehículo:* ${reservation.vehicle.name} (${reservation.vehicle.plate || "N/A"})`,
+            `🗓 *Entrega:* ${formatDatePretty(reservation.pickupDate)}`,
+            `🗓 *Devolución:* ${formatDatePretty(reservation.returnDate)}`,
+            `⏱ *Duración:* ${reservation.days} día(s)`,
+            `💰 *Total Pagado:* ${formatCurrency(reservation.totalAmount, "COP")}`,
+            `✅ *Estado:* PAGADA (confirmado online)`,
+            ``,
+            `_He completado el check-in digital, firmado y pagado. Deseo recoger el vehículo en mostrador._`,
+        ].join("\n");
+        // whatsappLink espera el texto ya codificado: los espacios, acentos y
+        // saltos de línea del mensaje no pueden viajar crudos en la URL.
+        return whatsappLink(encodeURIComponent(text));
     }
 
     onMount(loadReservation);
@@ -599,7 +608,7 @@
                     </div>
 
                     <div class="pt-3 border-t border-slate-800 text-[11px] text-slate-400 space-y-1">
-                        <p>Si deseas más información sobre el estado actual de tu operación puedes comunicarte a nuestras líneas de atención al cliente <a href="tel:+573004567890" class="text-cyan-400 font-semibold hover:underline">(+57) 300 456 7890</a> o escribirnos a <a href="mailto:reservas@dinamorentacar.com" class="text-cyan-400 font-semibold hover:underline">reservas@dinamorentacar.com</a> indicando tu código de referencia o autorización.</p>
+                        <p>Si deseas más información sobre el estado actual de tu operación puedes comunicarte a nuestras líneas de atención al cliente <a href={telLink(CONTACT_PHONES[0])} rel="external" class="text-cyan-400 font-semibold hover:underline">{CONTACT_PHONES[0]}</a> o escribirnos a <a href="mailto:reservas@dinamorentacar.com" class="text-cyan-400 font-semibold hover:underline">reservas@dinamorentacar.com</a> indicando tu código de referencia o autorización.</p>
                     </div>
                 </div>
                 <button
