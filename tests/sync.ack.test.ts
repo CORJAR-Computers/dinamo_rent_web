@@ -173,6 +173,51 @@ describe('POST /api/sync — el ACK confirma el vínculo, no lo reasigna', () =>
 		expect(state.logs).toHaveLength(0);
 	});
 
+	it('un reintento no toca al cliente ni duplica bitácora si ya está vinculado a otro id', async () => {
+		state.reserva = reserva({ desktopRef: 'RES-FB-42', synced: true, returnedAt: null });
+		state.cliente = cliente({ desktopId: 9 });
+
+		const res = await ack({
+			entity: 'RESERVATION',
+			entityId: 'res_1',
+			desktopRef: 'RES-FB-42',
+			desktopCustomerId: '7'
+		});
+
+		expect(res.status).toBe(200);
+		expect(state.updates).toHaveLength(0);
+		expect(state.customerUpdates).toHaveLength(0);
+		expect(state.logs).toHaveLength(0);
+	});
+
+	it('un reintento con la devolución ya aplicada repara el vínculo vacío sin duplicar bitácora', async () => {
+		state.reserva = reserva({
+			desktopRef: 'RES-FB-42',
+			synced: true,
+			pickupDate: new Date('2026-01-10T00:00:00.000Z'),
+			returnedAt: new Date('2026-01-15T19:30:00.000Z')
+		});
+
+		const res = await ack({
+			entity: 'RESERVATION',
+			entityId: 'res_1',
+			desktopRef: 'RES-FB-42',
+			desktopCustomerId: '7',
+			returnedAt: '2026-01-15T14:30:00-05:00'
+		});
+		const body = (await res.json()) as Obj;
+
+		expect(res.status).toBe(200);
+		expect(body.message).toBe('Devolución ya aplicada');
+		expect(state.updates).toHaveLength(0);
+		expect(state.customerUpdates).toHaveLength(1);
+		expect(state.customerUpdates[0].data).toMatchObject({
+			desktopId: 7,
+			syncedWithDesktop: true
+		});
+		expect(state.logs).toHaveLength(0);
+	});
+
 	it('es idempotente: el mismo ref se vuelve a confirmar sin conflicto', async () => {
 		state.reserva = reserva({ desktopRef: 'RES-FB-42' });
 

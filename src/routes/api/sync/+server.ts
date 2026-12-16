@@ -292,6 +292,25 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
           return Response.json({ ok: false, error: 'Reserva no encontrada' }, { status: 404 });
         }
 
+        // En un reintento solo se repara un vínculo vacío: si el cliente ya tiene
+        // un id (el mismo u otro), no se toca ni se deja una fila de bitácora.
+        const repararVinculoCliente = async () => {
+          if (idClienteMostrador === null || !res.customerId) return;
+          const cliente = await db.customer.findUnique({
+            where: { id: res.customerId },
+            select: { id: true, desktopId: true },
+          });
+          if (cliente && cliente.desktopId === null) {
+            await db.customer.update({
+              where: { id: res.customerId },
+              data: {
+                desktopId: idClienteMostrador,
+                syncedWithDesktop: true,
+              },
+            });
+          }
+        };
+
         // El ACK confirma un vínculo, no lo reasigna. Si la reserva ya está
         // ligada a un contrato del mostrador, un ACK tardío con otro
         // `desktopRef` la movería a un contrato ajeno sin que nadie lo note
@@ -395,13 +414,15 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
         }
 
         // Reintento del poller: la misma devolución ya está escrita en la reserva.
-        // No se reescribe ni se deja una línea de bitácora cada 30 s.
+        // No se reescribe ni se deja una línea de bitácora cada 30 s; solo se
+        // repara el vínculo vacío del cliente.
         if (
           res.synced &&
           res.returnedAt &&
           devueltoAt &&
           res.returnedAt.getTime() === devueltoAt.getTime()
         ) {
+          await repararVinculoCliente();
           return Response.json({
             ok: true,
             message: 'Devolución ya aplicada',
@@ -412,25 +433,33 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
         }
 
         // Reintento de un ACK ya aplicado sin devolución nueva: no se reescribe la
-        // reserva ni se duplica su línea de bitácora, pero sí se intenta reparar el
-        // vínculo del cliente si todavía está vacío (o dejar rastro si apunta a
-        // otro id). Si llega una devolución que aún no consta, sigue adelante para
-        // guardarla y registrar la sincronización.
+        // reserva ni se duplica su línea de bitácora; solo se repara el vínculo
+        // vacío del cliente. Si llega una devolución que aún no consta, sigue
+        // adelante para guardarla y registrar la sincronización.
         const yaSincronizada =
           res.synced && refActual === desktopRef && !(devueltoAt && !res.returnedAt);
 
-        if (!yaSincronizada) {
-          await db.reservation.update({
-            where: { id: entityId },
-            data: {
-              synced: true,
-              syncedAt: new Date(),
-              desktopRef,
-              // La primera devolución gana; el 409 inmutable ya cubrió el resto.
-              ...(devueltoAt && !res.returnedAt ? { returnedAt: devueltoAt } : {}),
-            },
+        if (yaSincronizada) {
+          await repararVinculoCliente();
+          return Response.json({
+            ok: true,
+            message: 'Reserva ya sincronizada',
+            desktopRef,
+            desktopCustomerId: idClienteMostrador,
+            returnedAt: res.returnedAt?.toISOString() ?? null,
           });
         }
+
+        await db.reservation.update({
+          where: { id: entityId },
+          data: {
+            synced: true,
+            syncedAt: new Date(),
+            desktopRef,
+            // La primera devolución gana; el 409 inmutable ya cubrió el resto.
+            ...(devueltoAt && !res.returnedAt ? { returnedAt: devueltoAt } : {}),
+          },
+        });
 
         // Si el software de escritorio envió el id_cliente de Firebird, vincular al
         // cliente maestro. Mismo criterio que en el ACK de CUSTOMER: un cliente ya
@@ -464,16 +493,6 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
               },
             });
           }
-        }
-
-        if (yaSincronizada) {
-          return Response.json({
-            ok: true,
-            message: 'Reserva ya sincronizada',
-            desktopRef,
-            desktopCustomerId: idClienteMostrador,
-            returnedAt: res.returnedAt?.toISOString() ?? null,
-          });
         }
 
         await db.syncLog.create({
