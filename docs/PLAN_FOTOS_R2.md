@@ -537,8 +537,12 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
   365 días de la fecha pactada se purga igual, para no retenerla para siempre. El contrato del
   ERP no cambia: la purga solo escribe `NULL` en columnas que el feed ya pide.
 - **Medición del expediente:** `tests/pii.fotos.cifrado.test.ts` mide una reserva con las tres fotos a
-  2 MB: 6,00 MB en claro → 8,00 MB cifrados (+33,3 %), ~23 ms de cifrado y ~69 ms de ida y vuelta del
-  feed en la máquina de test. No se ha probado contra el despliegue.
+  2 MB: 6,00 MB en claro → 8,00 MB cifrados (+33,3 %). En esta máquina: 26 a 29 ms de cifrado y 58 a
+  68 ms de ida y vuelta del feed; en CI (run 49063007994, `main` 68d5544): 22 ms y 46 ms.
+  **Conclusión: aceptable**
+  con el volumen del mostrador (una reserva con tres fotos por pasada). Si el feed llega a decenas de
+  reservas con foto por lote, el JSON de 8 MB por reserva deja de ser aceptable y toca pasar a un
+  almacén de objetos con URL firmada. No se ha probado contra el despliegue.
 - **Sin cambios de contrato:** el ERP sigue recibiendo data URLs por el feed; no hay bucket, token
   nuevo, variables, backfill ni release del escritorio.
 

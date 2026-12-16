@@ -26,6 +26,10 @@ import { crearPrismaFalso } from "./helpers/fakePrisma.js";
  *     del cifrado y el tiempo de ida y vuelta del feed. Las cifras se imprimen en
  *     el test para que queden en el informe; no se afirma nada sobre el reloj
  *     (sería frágil), solo sobre el tamaño y la integridad.
+ *  5. Conclusión de la medición: +33,3 % de tamaño y ~60 ms de ida y vuelta por
+ *     reserva de 3×2 MB es aceptable con el volumen del mostrador. Deja de serlo
+ *     si el feed crece a decenas de reservas con foto por lote; entonces toca
+ *     pasar a un almacén de objetos con URL firmada.
  */
 
 // Suficientemente grandes para que el sobre (IV + tag + base64) quede cerca del
