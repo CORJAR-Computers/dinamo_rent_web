@@ -1,11 +1,28 @@
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db.js';
+import { rentalWindow } from '#lib/utils/rentalDays.js';
+import {
+  CAMPOS_OCUPANTE,
+  contarSolapes,
+  whereOcupantes,
+  ymdDe,
+} from '#lib/server/disponibilidad.js';
 
+/**
+ * Disponibilidad preventiva para el formulario.
+ *
+ * Mira la ventana real (fecha y hora de entrega y devolución), igual que
+ * `POST /api/reservations`: dos reservas que no se pisan en el reloj no
+ * compiten aunque compartan día. Si no llegan horas se usan las de por defecto
+ * del sistema (10:00), las mismas que guarda la creación de la reserva.
+ */
 export const GET: RequestHandler = async ({ url }) => {
   try {
     const vehicleId = url.searchParams.get('vehicleId');
     const pickupDate = url.searchParams.get('pickupDate');
     const returnDate = url.searchParams.get('returnDate');
+    const pickupTime = url.searchParams.get('pickupTime') || '10:00';
+    const returnTime = url.searchParams.get('returnTime') || '10:00';
 
     if (!vehicleId || !pickupDate || !returnDate) {
       return Response.json(
@@ -14,14 +31,19 @@ export const GET: RequestHandler = async ({ url }) => {
       );
     }
 
-    const start = new Date(pickupDate);
-    const end = new Date(returnDate);
-
-    // La misma fecha es válida cuando se devuelve más tarde ese día, igual que
-    // en POST /api/reservations; solo se rechaza una devolución anterior.
-    if (isNaN(start.getTime()) || isNaN(end.getTime()) || end < start) {
+    const pickupYmd = ymdDe(pickupDate);
+    const returnYmd = ymdDe(returnDate);
+    if (!pickupYmd || !returnYmd) {
       return Response.json(
         { ok: false, error: 'Rango de fechas inválido' },
+        { status: 400 }
+      );
+    }
+
+    const ventana = rentalWindow(pickupYmd, pickupTime, returnYmd, returnTime);
+    if (!ventana) {
+      return Response.json(
+        { ok: false, error: 'La fecha y hora de devolución deben ser posteriores a las de entrega' },
         { status: 400 }
       );
     }
@@ -44,15 +66,11 @@ export const GET: RequestHandler = async ({ url }) => {
 
     const unitsAvailable = vehicle.units || 1;
 
-    // Conteo de reservas activas que solapen con este rango de fechas
-    const activeReservationsCount = await db.reservation.count({
-      where: {
-        vehicleId: vehicle.id,
-        status: { in: ['CONFIRMADA', 'PAGADA', 'EN_CURSO'] },
-        pickupDate: { lte: end },
-        returnDate: { gte: start },
-      },
+    const candidatas = await db.reservation.findMany({
+      where: whereOcupantes(vehicle.id, pickupYmd, returnYmd),
+      select: CAMPOS_OCUPANTE,
     });
+    const activeReservationsCount = contarSolapes(candidatas, ventana);
 
     const isAvailable = activeReservationsCount < unitsAvailable;
 

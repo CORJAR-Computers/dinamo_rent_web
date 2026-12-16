@@ -101,40 +101,59 @@ export const POST = async ({ params, request, cookies }: RequestEvent) => {
     }
 
     const resolvedAt = new Date();
-    const updated = await db.depositCharge.update({
-      where: { id: charge.id },
-      data: {
-        status: resolution === 'EJECUTADO' ? 'APROBADO' : 'RECHAZADO',
-        resolution,
-        resolutionNote: note || null,
-        resolvedAt,
-        ...(authorization ? { transactionId: authorization } : {}),
-      },
+    const data = {
+      status: resolution === 'EJECUTADO' ? ('APROBADO' as const) : ('RECHAZADO' as const),
+      resolution,
+      resolutionNote: note || null,
+      resolvedAt,
+      ...(authorization ? { transactionId: authorization } : {}),
+    };
+
+    // Cierre atómico: la condición PENDIENTE y sin resolución viaja en el
+    // WHERE del UPDATE, así que si otra persona cerró el cargo entre la lectura
+    // y la escritura esta ofrece 0 filas y no se duplica la decisión ni la
+    // auditoría. El registro de SyncLog entra en la misma transacción.
+    const updated = await db.$transaction(async (txn) => {
+      const { count } = await txn.depositCharge.updateMany({
+        where: { id: charge.id, status: 'PENDIENTE', resolution: null },
+        data,
+      });
+
+      if (count === 0) return null;
+
+      await txn.syncLog.create({
+        data: {
+          entity: 'PAYMENT',
+          entityId: charge.id,
+          action: 'UPDATE',
+          status: 'PENDING',
+          message:
+            resolution === 'EJECUTADO'
+              ? `[Cobro] Cobro ${charge.reference ?? charge.id} cerrado como EJECUTADO para reserva ${charge.reservation?.code ?? charge.reservationId}: autorización ${authorization}`
+              : `[Cobro] Cobro ${charge.reference ?? charge.id} cerrado como NO_EJECUTADO para reserva ${charge.reservation?.code ?? charge.reservationId}: ${note}`,
+          payload: {
+            chargeId: charge.id,
+            reference: charge.reference,
+            reservationCode: charge.reservation?.code,
+            amount: charge.amount,
+            concept: charge.concept,
+            resolution,
+            authorization: authorization || null,
+            note: note || null,
+            previousStatus: 'PENDIENTE',
+          },
+        },
+      });
+
+      return { ...charge, ...data };
     });
 
-    await db.syncLog.create({
-      data: {
-        entity: 'PAYMENT',
-        entityId: charge.id,
-        action: 'UPDATE',
-        status: 'PENDING',
-        message:
-          resolution === 'EJECUTADO'
-            ? `[Cobro] Cobro ${charge.reference ?? charge.id} cerrado como EJECUTADO para reserva ${charge.reservation?.code ?? charge.reservationId}: autorización ${authorization}`
-            : `[Cobro] Cobro ${charge.reference ?? charge.id} cerrado como NO_EJECUTADO para reserva ${charge.reservation?.code ?? charge.reservationId}: ${note}`,
-        payload: {
-          chargeId: charge.id,
-          reference: charge.reference,
-          reservationCode: charge.reservation?.code,
-          amount: charge.amount,
-          concept: charge.concept,
-          resolution,
-          authorization: authorization || null,
-          note: note || null,
-          previousStatus: 'PENDIENTE',
-        },
-      },
-    });
+    if (!updated) {
+      return Response.json(
+        { ok: false, error: 'El cargo ya fue cerrado por otra persona.' },
+        { status: 409 }
+      );
+    }
 
     return Response.json({
       ok: true,

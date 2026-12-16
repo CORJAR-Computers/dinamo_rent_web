@@ -411,6 +411,20 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
           });
         }
 
+        // Reintento de un ACK ya aplicado sin devolución nueva: el vínculo y el
+        // cliente ya están escritos. No se reescribe `syncedAt` ni se duplica
+        // la línea de bitácora. Si llega una devolución que aún no consta, sigue
+        // adelante para registrarla.
+        if (res.synced && refActual === desktopRef && !(devueltoAt && !res.returnedAt)) {
+          return Response.json({
+            ok: true,
+            message: 'Reserva ya sincronizada',
+            desktopRef,
+            desktopCustomerId: idClienteMostrador,
+            returnedAt: res.returnedAt?.toISOString() ?? null,
+          });
+        }
+
         await db.reservation.update({
           where: { id: entityId },
           data: {

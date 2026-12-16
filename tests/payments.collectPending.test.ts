@@ -29,7 +29,9 @@ const state = vi.hoisted(() => ({
 	chargedAmounts: [] as Array<{ amount: number }>,
 	reservation: null as Obj | null,
 	syncLogs: [] as Obj[],
-	invalidateCalls: [] as unknown[]
+	invalidateCalls: [] as unknown[],
+	/** Simula que otra persona cerró el cargo entre la lectura y la escritura. */
+	forzarCarrera: false
 }));
 
 vi.mock('#lib/server/adminAuth.js', () => ({
@@ -75,6 +77,19 @@ vi.mock('#lib/server/db.js', () => {
 				state.chargeUpdates.push(args);
 				const current = state.charges.find((c) => c.id === (args.where as Obj).id) ?? {};
 				return { ...current, ...(args.data as Obj) };
+			},
+			// Cierre condicional: solo toca la fila si sigue PENDIENTE y sin resolución.
+			updateMany: async (args: Obj) => {
+				const current = state.charge;
+				if (!current || state.forzarCarrera) return { count: 0 };
+				const where = args.where as Obj;
+				if (where.id !== current.id) return { count: 0 };
+				if (where.status !== undefined && where.status !== current.status) return { count: 0 };
+				if ('resolution' in where && where.resolution !== current.resolution) return { count: 0 };
+				const data = args.data as Obj;
+				Object.assign(current, data);
+				state.chargeUpdates.push({ where: { id: current.id }, data });
+				return { count: 1 };
 			},
 			findFirst: async () => state.pendingCharge,
 			findMany: async (args: Obj) =>
@@ -197,6 +212,7 @@ beforeEach(() => {
 	state.chargedAmounts = [];
 	state.syncLogs.length = 0;
 	state.invalidateCalls.length = 0;
+	state.forzarCarrera = false;
 	state.reservation = reservationFixture();
 });
 
@@ -321,6 +337,33 @@ describe('POST /api/payments/collect — persistencia previa y bloqueo', () => {
 		});
 	});
 
+	it('rechaza con 400 un cuerpo que no es JSON válido', async () => {
+		const res = await collect({
+			request: new Request('http://localhost/api/payments/collect', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: '{no es json'
+			}),
+			cookies,
+			getClientAddress: () => '10.0.0.20'
+		});
+
+		expect(res.status).toBe(400);
+		expect(state.chargeCreates).toHaveLength(0);
+		expect(state.collectCalls).toHaveLength(0);
+	});
+
+	it('no acepta un monto booleano aunque JavaScript lo convierta a número', async () => {
+		const res = await post('/api/payments/collect', {
+			reservationId: 'res_1',
+			amount: true,
+			concept: 'DEDUCIBLE'
+		});
+
+		expect(res.status).toBe(400);
+		expect(state.chargeCreates).toHaveLength(0);
+	});
+
 	it('un cierre NO_EJECUTADO no cuenta como rechazo del emisor', async () => {
 		state.recentCharges = [
 			{ status: 'RECHAZADO', resolution: null },
@@ -390,6 +433,18 @@ describe('POST /api/payments/collect/[chargeId]/resolve', () => {
 
 		expect(res.status).toBe(409);
 		expect(state.chargeUpdates).toHaveLength(0);
+	});
+
+	it('responde 409 si otra persona cerró el cargo entre la lectura y la escritura, sin duplicar auditoría', async () => {
+		state.forzarCarrera = true;
+
+		const res = await cerrar('chg_previo', { resolution: 'EJECUTADO', authorization: 'AUTH-7' });
+		const body = (await res.json()) as { error?: string };
+
+		expect(res.status).toBe(409);
+		expect(body.error).toContain('ya fue cerrado');
+		expect(state.chargeUpdates).toHaveLength(0);
+		expect(state.syncLogs).toHaveLength(0);
 	});
 
 	it('cierra como ejecutado con la autorización y lo audita', async () => {

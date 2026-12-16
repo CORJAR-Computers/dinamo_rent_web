@@ -62,7 +62,7 @@ vi.mock("#lib/server/db.js", () => {
       findFirst: async () => null,
     },
     reservation: {
-      count: async () => 0,
+      findMany: async () => [],
       // La base contesta "ocupado" las primeras `ocupados` veces y "libre" después.
       findUnique: async (args: Obj) => {
         const code = String((args.where as Obj).code);

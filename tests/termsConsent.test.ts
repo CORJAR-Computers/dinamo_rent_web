@@ -51,7 +51,10 @@ vi.mock('#lib/server/db.js', () => {
 	};
 
 	const txn = {
+		$executeRaw: async () => 0,
+		customer: { upsert: async () => customer },
 		reservation: {
+			findMany: async () => [],
 			create: async (args: Obj) => {
 				state.creates.push(args);
 				return {
@@ -71,12 +74,10 @@ vi.mock('#lib/server/db.js', () => {
 	const db = {
 		vehicle: { findUnique: async () => vehicle, findFirst: async () => vehicle },
 		reservation: {
-			count: async () => 0,
+			findMany: async () => [],
 			findUnique: async () => null
 		},
 		customer: { upsert: async () => customer },
-		// La adopción del cliente heredado (`$executeRaw`): no hay heredados aquí.
-		$executeRaw: async () => 0,
 		$transaction: async (arg: unknown) => {
 			state.transactionCalls += 1;
 			return (arg as (client: unknown) => Promise<unknown>)(txn);
