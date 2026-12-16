@@ -27,6 +27,7 @@ import { rentalWindow } from '#lib/utils/rentalDays.js';
 import {
   CAMPOS_OCUPANTE,
   contarSolapes,
+  horaDe,
   whereOcupantes,
   ymdDe,
 } from '#lib/server/disponibilidad.js';
@@ -244,9 +245,8 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 
     // Horas de entrega y devolución: formato HH:MM. Un valor inválido cae al
     // horario por defecto en lugar de guardarse tal cual en la base.
-    const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
-    const cleanPickupTime = TIME_PATTERN.test(String(pickupTime)) ? String(pickupTime) : '10:00';
-    const cleanReturnTime = TIME_PATTERN.test(String(returnTime)) ? String(returnTime) : '10:00';
+    const cleanPickupTime = horaDe(pickupTime);
+    const cleanReturnTime = horaDe(returnTime);
 
     // === VALIDACIÓN ESTRICTA DE DOCUMENTO SEGÚN PLACETOPAY ===
     const cleanDocType = normalizeDocType(customerIdType);

@@ -31,7 +31,13 @@ const state = vi.hoisted(() => ({
 	syncLogs: [] as Obj[],
 	invalidateCalls: [] as unknown[],
 	/** Simula que otra persona cerró el cargo entre la lectura y la escritura. */
-	forzarCarrera: false
+	forzarCarrera: false,
+	transacciones: 0,
+	transaccionActiva: 0,
+	updateManyEnTransaccion: 0,
+	updateManyFueraTransaccion: 0,
+	logsEnTransaccion: 0,
+	logsFueraTransaccion: 0
 }));
 
 vi.mock('#lib/server/adminAuth.js', () => ({
@@ -63,52 +69,115 @@ vi.mock('#lib/server/db.js', () => {
 		...(args.data as Obj)
 	});
 
+	const crearCargo = async (args: Obj) => {
+		state.chargeCreates.push(args);
+		const created = row(args, 'chg_nuevo');
+		state.charges.push(created);
+		return created;
+	};
+
+	const buscarCargos = async (args: Obj) =>
+		// La consulta del acumulado pide solo `amount`; la de rechazos, el estado.
+		(args.select as Obj | undefined)?.amount ? state.chargedAmounts : state.recentCharges;
+
+	// Cierre condicional: solo toca la fila si sigue PENDIENTE y sin resolución.
+	const actualizarMuchos = async (args: Obj) => {
+		const current = state.charge;
+		if (!current || state.forzarCarrera) return { count: 0 };
+		const where = args.where as Obj;
+		if (where.id !== current.id) return { count: 0 };
+		if (where.status !== undefined && where.status !== current.status) return { count: 0 };
+		if ('resolution' in where && where.resolution !== current.resolution) return { count: 0 };
+		const data = args.data as Obj;
+		Object.assign(current, data);
+		state.chargeUpdates.push({ where: { id: current.id }, data });
+		return { count: 1 };
+	};
+
+	const crearLog = (args: Obj, enTransaccion: boolean) => {
+		state.syncLogs.push(args);
+		if (enTransaccion) state.logsEnTransaccion += 1;
+		else state.logsFueraTransaccion += 1;
+		return { id: 'log_1', ...(args.data as Obj) };
+	};
+
+	// El cliente de transacción es otro objeto: el cierre y su auditoría deben
+	// usar `txn`, no `db`, y la prueba lo detecta si se sale de la transacción.
+	const txn = {
+		$executeRaw: async () => {
+			if (state.transaccionActiva <= 0) throw new Error('Lock fuera de la transacción');
+			return 0;
+		},
+		payment: {
+			update: async (args: Obj) => {
+				if (state.transaccionActiva <= 0) throw new Error('Pago fuera de la transacción');
+				return { id: 'pay_1', ...(args.data as Obj) };
+			}
+		},
+		depositCharge: {
+			create: async (args: Obj) => {
+				if (state.transaccionActiva <= 0) throw new Error('Cargo fuera de la transacción');
+				return crearCargo(args);
+			},
+			findFirst: async () => {
+				if (state.transaccionActiva <= 0) throw new Error('Consulta fuera de la transacción');
+				return state.pendingCharge;
+			},
+			findMany: async (args: Obj) => {
+				if (state.transaccionActiva <= 0) throw new Error('Consulta fuera de la transacción');
+				return buscarCargos(args);
+			},
+			updateMany: async (args: Obj) => {
+				if (state.transaccionActiva <= 0) {
+					throw new Error('El cierre condicional se hizo fuera de la transacción');
+				}
+				state.updateManyEnTransaccion += 1;
+				return actualizarMuchos(args);
+			}
+		},
+		syncLog: {
+			create: async (args: Obj) => {
+				if (state.transaccionActiva <= 0) {
+					throw new Error('La auditoría se escribió fuera de la transacción');
+				}
+				return crearLog(args, true);
+			}
+		}
+	};
+
 	const db = {
 		reservation: { findUnique: async () => state.reservation },
 		payment: { update: async (args: Obj) => ({ id: 'pay_1', ...(args.data as Obj) }) },
 		depositCharge: {
-			create: async (args: Obj) => {
-				state.chargeCreates.push(args);
-				const created = row(args, 'chg_nuevo');
-				state.charges.push(created);
-				return created;
-			},
+			create: async (args: Obj) => crearCargo(args),
 			update: async (args: Obj) => {
 				state.chargeUpdates.push(args);
 				const current = state.charges.find((c) => c.id === (args.where as Obj).id) ?? {};
 				return { ...current, ...(args.data as Obj) };
 			},
-			// Cierre condicional: solo toca la fila si sigue PENDIENTE y sin resolución.
 			updateMany: async (args: Obj) => {
-				const current = state.charge;
-				if (!current || state.forzarCarrera) return { count: 0 };
-				const where = args.where as Obj;
-				if (where.id !== current.id) return { count: 0 };
-				if (where.status !== undefined && where.status !== current.status) return { count: 0 };
-				if ('resolution' in where && where.resolution !== current.resolution) return { count: 0 };
-				const data = args.data as Obj;
-				Object.assign(current, data);
-				state.chargeUpdates.push({ where: { id: current.id }, data });
-				return { count: 1 };
+				state.updateManyFueraTransaccion += 1;
+				return actualizarMuchos(args);
 			},
 			findFirst: async () => state.pendingCharge,
-			findMany: async (args: Obj) =>
-				// La consulta del acumulado pide solo `amount`; la de rechazos, el estado.
-				(args.select as Obj | undefined)?.amount ? state.chargedAmounts : state.recentCharges,
+			findMany: async (args: Obj) => buscarCargos(args),
 			findUnique: async () => state.charge
 		},
 		syncLog: {
-			create: async (args: Obj) => {
-				state.syncLogs.push(args);
-				return { id: 'log_1', ...(args.data as Obj) };
-			}
+			create: async (args: Obj) => crearLog(args, false)
 		},
 		// Lock asesor de la transacción: no devuelve filas ni escribe nada.
 		$executeRaw: async () => 0,
-		$transaction: async (arg: unknown) =>
-			typeof arg === 'function'
-				? (arg as (txn: unknown) => Promise<unknown>)(db)
-				: Promise.all(arg as Array<Promise<unknown>>)
+		$transaction: async (arg: unknown) => {
+			if (typeof arg !== 'function') return Promise.all(arg as Array<Promise<unknown>>);
+			state.transacciones += 1;
+			state.transaccionActiva += 1;
+			try {
+				return await (arg as (client: unknown) => Promise<unknown>)(txn);
+			} finally {
+				state.transaccionActiva -= 1;
+			}
+		}
 	};
 
 	return { db };
@@ -213,6 +282,12 @@ beforeEach(() => {
 	state.syncLogs.length = 0;
 	state.invalidateCalls.length = 0;
 	state.forzarCarrera = false;
+	state.transacciones = 0;
+	state.transaccionActiva = 0;
+	state.updateManyEnTransaccion = 0;
+	state.updateManyFueraTransaccion = 0;
+	state.logsEnTransaccion = 0;
+	state.logsFueraTransaccion = 0;
 	state.reservation = reservationFixture();
 });
 
@@ -445,6 +520,11 @@ describe('POST /api/payments/collect/[chargeId]/resolve', () => {
 		expect(body.error).toContain('ya fue cerrado');
 		expect(state.chargeUpdates).toHaveLength(0);
 		expect(state.syncLogs).toHaveLength(0);
+		expect(state.transacciones).toBe(1);
+		expect(state.updateManyEnTransaccion).toBe(1);
+		expect(state.updateManyFueraTransaccion).toBe(0);
+		expect(state.logsEnTransaccion).toBe(0);
+		expect(state.logsFueraTransaccion).toBe(0);
 	});
 
 	it('cierra como ejecutado con la autorización y lo audita', async () => {
@@ -475,6 +555,12 @@ describe('POST /api/payments/collect/[chargeId]/resolve', () => {
 		const log = state.syncLogs[0].data as Obj;
 		expect(String(log.message)).toContain('EJECUTADO');
 		expect(log).toMatchObject({ entity: 'PAYMENT', entityId: 'chg_previo' });
+		// El UPDATE condicional y su auditoría van dentro de la misma transacción.
+		expect(state.transacciones).toBe(1);
+		expect(state.updateManyEnTransaccion).toBe(1);
+		expect(state.updateManyFueraTransaccion).toBe(0);
+		expect(state.logsEnTransaccion).toBe(1);
+		expect(state.logsFueraTransaccion).toBe(0);
 	});
 
 	it('cierra como no ejecutado y deja el motivo en el registro', async () => {

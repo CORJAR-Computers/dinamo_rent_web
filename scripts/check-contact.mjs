@@ -58,6 +58,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, extname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LANDLINE_LITERAL, TEL_LITERAL } from './lib/contactPatterns.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CONTACT_FILE = join('src', 'lib', 'data', 'contact.ts');
@@ -127,13 +128,8 @@ const phonePatterns = phones.map((phone) => {
 
 const WA_LITERAL = /wa\.me\/\d{7,}/g;
 
-// Regla 10: enlace `tel:` literal y teléfonos fijos colombianos.
-// `(?<![\w-])` evita confundir «hotel:» o «data-tel:» con un enlace tel:.
-const TEL_LITERAL = /(?<![\w-])tel:/gi;
-// Fijo con indicativo: +57 605 123 4567, (605) 123-4567, 6012345678, etc.
-// El indicativo 60[1-8] (o el antiguo 1) y 7 dígitos que no empiezan por 0.
-const LANDLINE_LITERAL =
-  /(?:\(?\+?57\)?[\s.()-]*)?(?:\(?60[1-8]\)?|\(?1\)?)[\s.-]*[2-9]\d{2}[\s.-]*\d{4}\b/g;
+// Regla 10: enlace `tel:` literal y teléfonos fijos colombianos. Los patrones
+// viven en scripts/lib/contactPatterns.mjs y los cubre tests/contactPatterns.test.ts.
 
 // Regla 8: dirección de la oficina solo en contact.ts e index.html (el bucle
 // salta ambos: contact.ts por su continue y index.html por la regla 7).

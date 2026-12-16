@@ -14,7 +14,12 @@ type Obj = Record<string, unknown>;
 const estado = vi.hoisted(() => ({
 	reservas: [] as Obj[],
 	creadas: [] as Obj[],
-	bloqueos: 0
+	bloqueosDentro: 0,
+	bloqueosFuera: 0,
+	consultasDentro: 0,
+	consultasFuera: 0,
+	transacciones: 0,
+	transaccionActiva: 0
 }));
 
 vi.mock('#lib/server/adminAuth.js', () => ({
@@ -53,36 +58,71 @@ const cliente = {
 };
 
 vi.mock('#lib/server/db.js', () => {
+	const crearReserva = async (args: Obj) => {
+		const data = args.data as Obj;
+		estado.creadas.push(data);
+		return {
+			...data,
+			id: 'res-1',
+			status: 'PENDIENTE',
+			synced: false,
+			desktopRef: null,
+			customer: cliente,
+			vehicle: vehiculo
+		};
+	};
+
+	// El cliente de transacción es otro objeto: si el alta usa `db` para el
+	// bloqueo o la consulta de disponibilidad, la prueba lo detecta.
+	const txn: Obj = {
+		$executeRaw: async () => {
+			if (estado.transaccionActiva <= 0) {
+				throw new Error('El bloqueo por vehículo se tomó fuera de la transacción');
+			}
+			estado.bloqueosDentro += 1;
+			return 0;
+		},
+		reservation: {
+			findMany: async () => {
+				if (estado.transaccionActiva <= 0) {
+					throw new Error('La consulta de disponibilidad se hizo fuera de la transacción');
+				}
+				estado.consultasDentro += 1;
+				return estado.reservas;
+			},
+			create: crearReserva
+		},
+		customer: { upsert: async () => cliente },
+		insuranceBlock: { create: async () => ({}) },
+		syncLog: { create: async () => ({}) }
+	};
+
 	const db: Obj = {
 		vehicle: {
 			findUnique: async () => vehiculo,
 			findFirst: async () => null
 		},
 		reservation: {
-			findMany: async () => estado.reservas,
+			findMany: async () => {
+				estado.consultasFuera += 1;
+				return estado.reservas;
+			},
 			findUnique: async () => null,
-			create: async (args: Obj) => {
-				const data = args.data as Obj;
-				estado.creadas.push(data);
-				return {
-					...data,
-					id: 'res-1',
-					status: 'PENDIENTE',
-					synced: false,
-					desktopRef: null,
-					customer: cliente,
-					vehicle: vehiculo
-				};
-			}
+			create: crearReserva
 		},
-		customer: { upsert: async () => cliente },
-		insuranceBlock: { create: async () => ({}) },
-		syncLog: { create: async () => ({}) },
 		$executeRaw: async () => {
-			estado.bloqueos += 1;
+			estado.bloqueosFuera += 1;
 			return 0;
 		},
-		$transaction: async (fn: (txn: Obj) => Promise<unknown>) => fn(db)
+		$transaction: async (fn: (txn: Obj) => Promise<unknown>) => {
+			estado.transacciones += 1;
+			estado.transaccionActiva += 1;
+			try {
+				return await fn(txn);
+			} finally {
+				estado.transaccionActiva -= 1;
+			}
+		}
 	};
 
 	return { db, prisma: db };
@@ -116,7 +156,12 @@ function reservar(extra: Obj = {}): Promise<Response> {
 
 beforeEach(() => {
 	estado.creadas = [];
-	estado.bloqueos = 0;
+	estado.bloqueosDentro = 0;
+	estado.bloqueosFuera = 0;
+	estado.consultasDentro = 0;
+	estado.consultasFuera = 0;
+	estado.transacciones = 0;
+	estado.transaccionActiva = 0;
 	estado.reservas = [
 		{
 			pickupDate: new Date('2026-12-01T00:00:00.000Z'),
@@ -152,7 +197,12 @@ describe('POST /api/reservations — disponibilidad por horas', () => {
 	it('toma el bloqueo por vehículo dentro de la transacción antes de mirar la disponibilidad', async () => {
 		await reservar({ pickupTime: '12:00', returnTime: '14:00' });
 
-		expect(estado.bloqueos).toBe(1);
+		expect(estado.transacciones).toBe(1);
+		expect(estado.bloqueosDentro).toBe(1);
+		expect(estado.bloqueosFuera).toBe(0);
+		// La consulta de disponibilidad también va dentro de la misma transacción.
+		expect(estado.consultasDentro).toBe(1);
+		expect(estado.consultasFuera).toBe(0);
 	});
 
 	it('rechaza con 400 un cuerpo que no es JSON válido', async () => {
