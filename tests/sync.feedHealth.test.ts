@@ -32,7 +32,8 @@ const state = vi.hoisted(() => ({
 	ultimo: null as { status: string; createdAt: Date; message: string | null } | null,
 	fallos24h: 0,
 	probeFalla: false,
-	escrituraFalla: false
+	escrituraFalla: false,
+	cronEjecuciones: [] as Obj[]
 }));
 
 vi.mock('#lib/server/db.js', () => {
@@ -56,6 +57,16 @@ vi.mock('#lib/server/db.js', () => {
 			findFirst: async () => {
 				if (state.probeFalla) throw new Error('column "syncRevision" does not exist');
 				return { id: 'res_1' };
+			}
+		},
+		// Registro de la última ejecución de la tarea (`cronEjecuciones.ts`).
+		cronEjecucion: {
+			upsert: async (args: Obj) => {
+				const datos = { ...(args.create as Obj), ...(args.update as Obj) };
+				const existente = state.cronEjecuciones.find((fila) => fila.tarea === datos.tarea);
+				if (existente) Object.assign(existente, datos);
+				else state.cronEjecuciones.push(datos);
+				return datos;
 			}
 		}
 	};
@@ -87,6 +98,7 @@ beforeEach(() => {
 	state.fallos24h = 0;
 	state.probeFalla = false;
 	state.escrituraFalla = false;
+	state.cronEjecuciones = [];
 });
 
 describe('registrarFalloFeed', () => {
@@ -195,5 +207,32 @@ describe('GET /api/cron/sync-feed-health', () => {
 		expect(body.ok).toBe(false);
 		expect(state.logs).toHaveLength(1);
 		expect(((state.logs[0] as Obj).data as Obj).status).toBe('FAILED');
+	});
+
+	it('registra la ejecución correcta en cron_ejecuciones', async () => {
+		const res = await run();
+
+		expect(res.status).toBe(200);
+		expect(state.cronEjecuciones).toHaveLength(1);
+		expect(state.cronEjecuciones[0]).toMatchObject({
+			tarea: 'sync-feed-health',
+			ok: true,
+			error: null
+		});
+		expect(state.cronEjecuciones[0].ultimaEn).toBeInstanceOf(Date);
+	});
+
+	it('registra el fallo cuando el feed no responde', async () => {
+		state.probeFalla = true;
+
+		const res = await run('?test=true');
+
+		expect(res.status).toBe(503);
+		expect(state.cronEjecuciones).toHaveLength(1);
+		expect(state.cronEjecuciones[0]).toMatchObject({
+			tarea: 'sync-feed-health',
+			ok: false
+		});
+		expect(String(state.cronEjecuciones[0].error)).toContain('syncRevision');
 	});
 });

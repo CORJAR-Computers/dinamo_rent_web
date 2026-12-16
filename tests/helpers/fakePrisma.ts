@@ -205,7 +205,11 @@ type Operacion = (a: Fila) => Promise<unknown>;
 type Modelo = Record<string, Operacion>;
 
 export function crearPrismaFalso() {
-  const store = { customers: [] as Fila[], reservations: [] as Fila[] };
+  const store = {
+    customers: [] as Fila[],
+    reservations: [] as Fila[],
+    cronEjecuciones: [] as Fila[],
+  };
   /** Escrituras por modelo: sirve para probar que `dryRun` no toca nada. */
   const escrituras = { customer: 0, reservation: 0 };
 
@@ -270,7 +274,7 @@ export function crearPrismaFalso() {
     return { ...fila };
   }
 
-  const operaciones: { customer: Modelo; reservation: Modelo } = {
+  const operaciones: { customer: Modelo; reservation: Modelo; cronEjecucion: Modelo } = {
     customer: {
       findMany: async (a) => listar(store.customers, a),
       // Lo usa `POST /api/sync/customers` para buscar por `docNumberHash`.
@@ -344,6 +348,20 @@ export function crearPrismaFalso() {
         return { count: filas.length };
       },
     },
+    cronEjecucion: {
+      // La escribe cada tarea programada al terminar (`cronEjecuciones.ts`).
+      upsert: async (a) => {
+        const { tarea } = a.where as { tarea: string };
+        const existente = store.cronEjecuciones.find((fila) => fila.tarea === tarea);
+        if (existente) {
+          Object.assign(existente, a.update as Fila);
+          return { ...existente };
+        }
+        const fila = { ...(a.create as Fila) };
+        store.cronEjecuciones.push(fila);
+        return { ...fila };
+      },
+    },
   };
 
   /** Envuelve cada operación con la extensión real de cifrado. */
@@ -364,17 +382,21 @@ export function crearPrismaFalso() {
   const crudo = {
     customer: operaciones.customer,
     reservation: operaciones.reservation,
+    cronEjecucion: operaciones.cronEjecucion,
   };
 
   const fake = {
     customer: extender("Customer", operaciones.customer),
     reservation: extender("Reservation", operaciones.reservation),
+    // Sin datos personales: no pasa por la extensión de cifrado.
+    cronEjecucion: operaciones.cronEjecucion,
   };
 
   /** Deja el almacén como recién creado (para el `beforeEach`). */
   function limpiar(): void {
     store.customers.length = 0;
     store.reservations.length = 0;
+    store.cronEjecuciones.length = 0;
     escrituras.customer = 0;
     escrituras.reservation = 0;
   }

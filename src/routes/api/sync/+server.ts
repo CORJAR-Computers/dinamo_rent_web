@@ -143,6 +143,9 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
           payment: true,
           customer: true,
         },
+        // La marca del aviso de purga es interna de la web: el ERP no la usa y
+        // el contrato del respaldo no cambia.
+        omit: { avisoTopeEn: true },
         // Más recientes primero: una reserva atascada no puede tapar a las que
         // se crean después. `id` desempata para que la página sea estable.
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],

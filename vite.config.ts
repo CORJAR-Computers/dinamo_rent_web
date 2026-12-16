@@ -69,6 +69,10 @@ export default defineConfig({
 	test: {
 		include: ['tests/**/*.test.ts'],
 		setupFiles: ['tests/setup.ts'],
+		// Las suites con Postgres real aplican las migraciones en `beforeAll`
+		// (Prisma por subproceso). Con el límite por defecto de 10 s, un equipo
+		// lento corta el arranque y el fichero falla en lugar de omitirse.
+		hookTimeout: 120_000,
 		restoreMocks: true,
 		unstubEnvs: true,
 		unstubGlobals: true

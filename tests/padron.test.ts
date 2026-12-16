@@ -32,6 +32,10 @@ vi.mock('#lib/server/db.js', () => {
 					state.logs.push(args.data as Obj);
 					return args;
 				}
+			},
+			// La ruta registra la ejecución de la tarea (`cronEjecuciones.ts`).
+			cronEjecucion: {
+				upsert: async (args: Obj) => args
 			}
 		},
 		dbSinPii: {

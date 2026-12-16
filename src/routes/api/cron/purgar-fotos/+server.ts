@@ -1,14 +1,19 @@
 import type { RequestHandler } from "./$types";
-import { dbSinPii } from "#lib/server/db.js";
+import { db, dbSinPii } from "#lib/server/db.js";
 import { isCronAuthorized } from "#lib/server/cronAuth.js";
+import { correoConfigurado } from "#lib/server/correoResend.js";
 import { enviarAvisoPurga } from "#lib/server/avisosPurga.js";
+import { registrarEjecucion } from "#lib/server/cronEjecuciones.js";
 import {
+  type AvisoTope,
   avisarTope,
   corteDeRetencion,
   DIAS_AVISO_TOPE,
   DIAS_RETENCION_FOTOS,
   DIAS_RETENCION_MAXIMA,
   leerLotePurga,
+  liberarAvisoTope,
+  marcarAvisoTope,
   purgarFotosLote,
 } from "#lib/server/purgaFotos.js";
 
@@ -44,6 +49,47 @@ const MAX_MUESTRA = 5;
  */
 export const config = { maxDuration: 60 };
 
+/** Suelta las filas que reclama esta corrida, sin tocar una marca ajena. */
+async function soltarReclamo(codigos: string[], reclamadoEn: Date): Promise<void> {
+  try {
+    await liberarAvisoTope(dbSinPii, codigos, reclamadoEn);
+  } catch (err) {
+    console.error(
+      "[Cronjob Purga Fotos] No se pudo soltar el reclamo; se reintentará en la corrida siguiente:",
+      err,
+    );
+  }
+}
+
+/**
+ * Reclama todas las reservas del aviso con una escritura atómica y solo manda el
+ * correo si las consiguió todas. Si otra corrida se solapó, no envía nada y
+ * suelta lo poco que haya reclamado; si el envío falla, también suelta.
+ */
+async function reclamarYEnviarAviso(aviso: AvisoTope): Promise<boolean> {
+  const reclamadoEn = new Date();
+  let reclamadas: number;
+  try {
+    reclamadas = await marcarAvisoTope(dbSinPii, aviso.codigos, reclamadoEn);
+  } catch (err) {
+    console.error(
+      "[Cronjob Purga Fotos] No se pudo reclamar el aviso; esta corrida no manda correo:",
+      err,
+    );
+    return false;
+  }
+  if (reclamadas !== aviso.codigos.length) {
+    console.warn(
+      `[Cronjob Purga Fotos] Otra corrida está enviando el aviso (${reclamadas} de ${aviso.codigos.length} reserva(s) reclamadas); esta corrida no manda correo.`,
+    );
+    if (reclamadas > 0) await soltarReclamo(aviso.codigos, reclamadoEn);
+    return false;
+  }
+  const enviado = await enviarAvisoPurga(aviso);
+  if (!enviado) await soltarReclamo(aviso.codigos, reclamadoEn);
+  return enviado;
+}
+
 /**
  * Purga diaria de las fotos del expediente (`vercel.json`).
  *
@@ -76,14 +122,25 @@ export const GET: RequestHandler = async ({ request, url }) => {
     const limite = Date.now() + PRESUPUESTO_MS;
     // Aviso previo al tope: no borra nada, solo dice qué fotos se pierden pronto.
     const aviso = await avisarTope(dbSinPii, corte);
+    // El correo (`enviarAvisoPurga`) lleva todas las reservas del aviso; el log y
+    // la respuesta JSON, solo una muestra: el código es la credencial pública del
+    // comprobante y la lista entera repartiría llaves en un JSON que se pega en
+    // cualquier sitio.
+    const muestraAviso = aviso.codigos.slice(0, MAX_MUESTRA);
     let avisoEnviado = false;
     if (aviso.total > 0) {
       console.warn(
-        `[Cronjob Purga Fotos] ${aviso.total} reserva(s) entran en el tope de ${DIAS_RETENCION_MAXIMA} días en menos de ${DIAS_AVISO_TOPE} días y perderán las fotos (EN_CURSO sin devolución, o devolución posterior al corte de ${DIAS_RETENCION_FOTOS} días, incluida una fecha futura): ${aviso.codigos.join(", ")}`,
+        `[Cronjob Purga Fotos] ${aviso.total} reserva(s) entran en el tope de ${DIAS_RETENCION_MAXIMA} días en menos de ${DIAS_AVISO_TOPE} días y perderán las fotos (EN_CURSO sin devolución, o devolución posterior al corte de ${DIAS_RETENCION_FOTOS} días, incluida una fecha futura): ${muestraAviso.join(", ")}`,
       );
       // La simulación no manda correo: el mostrador recibiría un aviso de algo
       // que no va a pasar en esa corrida.
-      if (!dryRun) avisoEnviado = await enviarAvisoPurga(aviso);
+      if (!dryRun) {
+        // Sin configuración no se reclama nada: el envío deja el aviso en el log
+        // y la corrida siguiente lo reintenta igual.
+        avisoEnviado = correoConfigurado()
+          ? await reclamarYEnviarAviso(aviso)
+          : await enviarAvisoPurga(aviso);
+      }
     }
 
     let pasadas = 0;
@@ -136,6 +193,8 @@ export const GET: RequestHandler = async ({ request, url }) => {
       );
     }
 
+    await registrarEjecucion(db, "purgar-fotos", { ok: true });
+
     return Response.json({
       ok: true,
       timestamp: new Date().toISOString(),
@@ -155,12 +214,16 @@ export const GET: RequestHandler = async ({ request, url }) => {
       muestra,
       /** Reservas que solo caen por el tope y se purgarán en los próximos días. */
       avisoTope: aviso.total,
-      muestraAviso: aviso.codigos,
+      muestraAviso,
       /** El proveedor aceptó el correo de aviso (siempre `false` en simulación). */
       avisoEnviado,
     });
   } catch (err) {
     console.error("[Cronjob Purga Fotos Error]:", err);
+    await registrarEjecucion(db, "purgar-fotos", {
+      ok: false,
+      error: (err as Error).message,
+    });
     return Response.json(
       { ok: false, error: (err as Error).message },
       { status: 500 },

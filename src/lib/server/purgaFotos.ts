@@ -31,6 +31,16 @@ export const DIAS_RETENCION_MAXIMA = 365;
  * purga le quite la foto y puede cerrarla o corregir la fecha en el ERP.
  */
 export const DIAS_AVISO_TOPE = 30;
+/**
+ * Tiempo que vale una reserva del aviso antes de poder reclamarla otra vez.
+ *
+ * La corrida marca `avisoTopeEn` antes de mandar el correo para que dos
+ * ejecuciones solapadas no lo manden dos veces. La corrida es diaria (24 h),
+ * así que una hora es siempre suficiente: si una corrida muere entre la marca y
+ * el envío, la corrida siguiente, al día, encuentra la marca vencida y reclama
+ * la reserva para avisarla.
+ */
+export const RECLAMO_AVISO_MS = 60 * 60 * 1000;
 export const LOTE_PURGA_DEFECTO = 100;
 export const LOTE_PURGA_MAXIMO = 500;
 
@@ -62,6 +72,15 @@ export function corteDelTope(corte: Date): Date {
  */
 export function corteDeAviso(corte: Date): Date {
   return new Date(corteDelTope(corte).getTime() + DIAS_AVISO_TOPE * DIA_MS);
+}
+
+/**
+ * Filtro de reservas sin aviso vigente: sin marca o con marca más vieja que
+ * `reclamoVencido` (la corrida que la puso no terminó). Lo comparten la lectura
+ * y el reclamo para que no se les escape una fila entre las dos.
+ */
+function sinReclamoVigente(reclamoVencido: Date): Prisma.ReservationWhereInput {
+  return { OR: [{ avisoTopeEn: null }, { avisoTopeEn: { lt: reclamoVencido } }] };
 }
 
 /**
@@ -138,7 +157,11 @@ export type OpcionesPurga = {
 export type AvisoTope = {
   /** Reservas que el tope purgará pronto: las que solo caen por él. */
   total: number;
-  /** Unos pocos códigos para que el mostrador sepa cuáles son. */
+  /**
+   * Todos los códigos, en orden de vencimiento: es lo que va al correo. El log y
+   * la respuesta JSON recortan la lista (`muestraAviso`), porque el código es la
+   * credencial pública del comprobante.
+   */
   codigos: string[];
 };
 
@@ -159,15 +182,29 @@ export type AvisoTope = {
  * No borra nada. Solo dice cuántas fotos se perderán en la próxima corrida y
  * cuáles son, para que el mostrador cierre la reserva o corrija el dato antes.
  * Es distinto de la purga: esas filas aún no cumplen `wherePurgable`.
+ *
+ * Solo entran las que aún no se avisaron (`avisoTopeEn` nulo) o cuya marca es
+ * vieja (`RECLAMO_AVISO_MS`): la marca la pone `marcarAvisoTope` antes de
+ * enviar, como reclamo, y se libera con `liberarAvisoTope` si el envío falla.
+ * Así dos ejecuciones solapadas no mandan dos veces el mismo aviso. Si una
+ * corrida muere a mitad, la marca queda vieja mucho antes de la corrida diaria
+ * siguiente, que reclama la fila y la avisa igual.
  */
 export async function avisarTope(
   prisma: ClientePurga,
   corte: Date,
-  maxCodigos = 5,
 ): Promise<AvisoTope> {
   const tope = corteDelTope(corte);
+  // Una marca reciente está reclamada por otra corrida; una vieja se puede
+  // reclamar de nuevo (la corrida que la puso no terminó). El reloj de referencia
+  // sale de `corte` (corte + 90 días = ahora), como el resto de la función.
+  const reclamoVencido = new Date(
+    corte.getTime() + DIAS_RETENCION_FOTOS * DIA_MS - RECLAMO_AVISO_MS,
+  );
   const where: Prisma.ReservationWhereInput = {
     AND: [
+      // Ya avisada o reclamada por otra corrida: no se repite.
+      sinReclamoVigente(reclamoVencido),
       // `gt: tope` deja fuera las que ya entran en la rama del tope.
       { returnDate: { gt: tope, lte: corteDeAviso(corte) } },
       // Solo las que el tope va a borrar: el reloj de 90 días aún no venció. Con
@@ -189,17 +226,60 @@ export async function avisarTope(
     ],
   };
 
-  const total = await prisma.reservation.count({ where });
-  if (total === 0) return { total, codigos: [] };
-
+  // Una sola consulta: el total sale de la propia lista. Así no puede haber
+  // un `total` que no cuadre con los códigos si una fila cambia entre dos
+  // lecturas, y se ahorra el `count`.
   const filas = await prisma.reservation.findMany({
     where,
     orderBy: [{ returnDate: "asc" }, { id: "asc" }],
-    take: maxCodigos,
     select: { code: true },
   });
 
-  return { total, codigos: filas.map((fila) => fila.code) };
+  const codigos = filas.map((fila) => fila.code);
+  return { total: codigos.length, codigos };
+}
+
+/**
+ * Reclama las reservas para enviarles el aviso: escribe `avisoTopeEn` antes
+ * del correo.
+ *
+ * Una sola escritura atómica: de dos corridas solapadas, solo la que logra
+ * marcar todas las filas manda el correo; la otra recibe un número menor (o 0).
+ * Si el envío falla o falta configuración, `liberarAvisoTope` devuelve las
+ * filas a `NULL` y la corrida siguiente lo reintenta. Solo reclama filas sin
+ * marca o con marca vieja (`RECLAMO_AVISO_MS`, siempre vencida al día
+ * siguiente). Devuelve las filas reclamadas.
+ */
+export async function marcarAvisoTope(
+  prisma: ClientePurga,
+  codigos: string[],
+  ahora: Date = new Date(),
+): Promise<number> {
+  if (codigos.length === 0) return 0;
+  const reclamoVencido = new Date(ahora.getTime() - RECLAMO_AVISO_MS);
+  const { count } = await prisma.reservation.updateMany({
+    where: { code: { in: codigos }, ...sinReclamoVigente(reclamoVencido) },
+    data: { avisoTopeEn: ahora },
+  });
+  return count;
+}
+
+/**
+ * Suelta un reclamo que no llegó a enviarse: deja en `NULL` las reservas que
+ * marcó esta misma corrida. Solo toca las que tienen exactamente `reclamadoEn`,
+ * así que no pisa una marca ajena ni un envío que sí salió.
+ */
+export async function liberarAvisoTope(
+  prisma: ClientePurga,
+  codigos: string[],
+  reclamadoEn: Date,
+): Promise<number> {
+  if (codigos.length === 0) return 0;
+  const { count } = await prisma.reservation.updateMany({
+    where: { code: { in: codigos }, avisoTopeEn: reclamadoEn },
+    data: { avisoTopeEn: null },
+  });
+  return count;
 }
 
 export type ResultadoPurgaLote = {

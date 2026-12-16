@@ -24,7 +24,9 @@
 >   - **PR 2, código de reserva con entropía — entregado.** `genReservationCode()` (`src/lib/server/helpers.ts`) usa `randomInt` y el alfabeto Crockford; el alfabeto y la longitud viven en `src/lib/utils/reservationCode.ts`, que también usa el código provisional del formulario (`src/lib/stores/bookingStore.svelte.ts`, ya sin sufijo de 4 dígitos); el bucle de colisión de 20 intentos sigue en `src/routes/api/reservations/+server.ts`. Los códigos generados miden **17 caracteres** (`DIN-YYYY-XXXXXXXX`, por ejemplo `DIN-2026-7Q4M2XR8`) y los antiguos de 13 se resuelven por igualdad exacta, sin migración. Tests: `tests/reservations.code.test.ts`, `tests/reservations.syncLog.test.ts`, `tests/reservations.api.test.ts`. El generador está en `main` (`81592f7`). El cierre de PR 2 —módulo compartido, provisional y tests— está en los commits `b88e8b1` y `dec9e49`, **solo en la rama local `chore/verificacion-entregables-plan`, todavía no en `main`**; PR 1, PR 3 y PR 4 sí están ya en `main`. Comprobado el 10-dic-2026: `npm run build` 0, 401 pruebas OK y 12 omitidas en la suite completa, `lint` 0 y `check` 0.
 >   - **PR 3, fotos del expediente cifradas — entregado.** `docPhotoUrl`, `licensePhotoUrl` y `signatureDataUrl` forman `CAMPOS_IMAGENES_RESERVA` y se expanden dentro de `CAMPOS_PII_RESERVA` (`src/lib/server/pii.ts:69-104`); el backfill por columna vive en `src/routes/api/admin/pii/cifrar/+server.ts` y la purga a 90 días en `src/lib/server/purgaFotos.ts`. Commits `94f7eb6`, `df827d3`, `f891bd4`.
 >   - **PR 4, alcance de los crons — entregado.** `isCronAuthorized` (`src/lib/server/cronAuth.ts`) acepta solo `Authorization: Bearer $CRON_SECRET`; rechaza `DESKTOP_SYNC_TOKEN`, `?token=` en la URL, el User-Agent `vercel-cron` y `?test=true` en producción. Las tres rutas `/api/cron/*` lo usan y `tests/cron.tokenExpiry.test.ts` lo cubre. Commits `a203869`, `fd09b51`.
->   - **Pendiente, y no está en el repo porque es operativo o vive en el ERP:** (1) el release del ERP con la CSP corregida en `D:\dinamo_rent_tr` (hoy `connect-src` solo permite `'self'` e `ipc:`); (2) el backfill de PII en producción, que aquí no se ejecutó; (3) rotar `DESKTOP_SYNC_TOKEN` **después** de ese release, porque hoy los mostradores dependen de él; (4) medir la latencia del feed con una reserva de tres fotos de ~2 MB, medición que aquí no se hizo.
+>   - **Cómo repetir las suites de base de datos: `npm run test:postgres`.** `scripts/test-postgres.mjs` levanta un Postgres 16.2 portátil en `127.0.0.1` (binarios de Maven Central, cacheados en `%TEMP%\dinamo-rent-postgres`), pone `PII_CORTE_DATABASE_URL` y corre los tres ficheros que necesitan motor real (`pii.corte.migraciones`, `pii.fotos.postgres`, `purga.fotos.postgres`); al terminar apaga el servidor y borra los datos. Si `PII_CORTE_DATABASE_URL` ya está definida no arranca nada (es lo que hace CI con su servicio). Opciones: `--keep` (conserva los datos), `--port <n>`, `--sin-cache` y rutas de suites al final; `--ayuda` las lista. Comprobado el 13-dic-2026: 13 pruebas en 3 ficheros, **0 omitidas**, y la suite completa sin motor (`npm test`) en 461 pasadas y 15 omitidas a propósito, `lint` 0 y `check` 0 errores / 0 warnings.
+>   - **Límite de PR 2 que sigue vivo:** el formato `DIN-AAAA-XXXXXXXX` (17 caracteres) cabe porque las dos columnas del ERP son `VARCHAR(32)` (comprobado otra vez el 13-dic-2026 en `D:\dinamo_rent_tr\src-tauri\migrations\0029_sync_web_pago.sql` y `0030_web_sync_ack.sql`); si alguna bajara de 17, el único cambio es `LARGO_CODIGO` en `src/lib/utils/reservationCode.ts` y el código nuevo encoge, mientras los antiguos de 13 se siguen resolviendo por igualdad exacta.
+>   - **Pendiente, y no está en el repo porque es operativo o vive en el ERP:** (1) el release del ERP con la CSP corregida en `D:\dinamo_rent_tr` (hoy `connect-src` solo permite `'self'` e `ipc:`); (2) el backfill de PII en producción, que aquí no se ejecutó; (3) rotar `DESKTOP_SYNC_TOKEN` **después** de ese release, porque hoy los mostradores dependen de él; (4) repetir desde un mostrador, con fotos reales, la latencia del feed: **ya está medida contra producción (Neon) el 14-dic-2026**, pero sin fotos, porque **en Neon no hay ninguna reserva con documento ni licencia** (0 reservas con foto de cédula y 0 con foto de licencia, sobre el total de la tabla). Los números de producción, con `/api/sync/events` y `x-sync-token`: **346–460 ms por reserva con firma** (mediana) y **377–405 ms por página de 100**; la misma consulta directa a Neon tarda **133–134 ms**, así que el resto es descifrado y serialización en la función; un arranque en frío suma **2.160–2.555 ms**. En local, con una reserva de tres fotos de 2 MB y Postgres 16.2 temporal, la mediana fue **201 ms** (204 / 199 / 201 ms). Falta solo la corrida con fotos reales del tamaño tope, y hasta que exista una reserva con documento o licencia no se puede hacer.
 > - **Actualización 30-nov-2026:** migraciones web verificadas al día en producción (`prisma migrate status` → *up to date*, 9 migraciones); Vercel despliega desde `main` sin redeploy manual (último `03b7f8b` en `success` el 30-nov 00:39 UTC); la sonda corre **una vez al día a las 08:00 UTC** más el chequeo diario del feed (`0 8` y `0 7`, dos tareas en `vercel.json`; el 30-nov-2026 se eliminó la recurrencia de 10 min a pedido de Evertec); y el correo con los datos de producción **se envió a Evertec el 29-nov-2026** (§6.4) y su respuesta del 30-nov-2026 resolvió el punto 5 (programación de la sonda).
 > - **Actualización 1-dic-2026 — la programación diaria está desplegada:** el `0 8 * * *` vivía solo en el `vercel.json` local de la rama de trabajo; se publicó en `main` con el **PR #40** (commit `ca7b47d`, merge `5186dd2`) y el despliegue que sirvió el cambio, `dinamo-rent-a-kxy5h93hf-dinamo-corjar.vercel.app`, quedó **Ready** (17 s). Ese alias ya no es el vigente: tras el **PR #41** `www.dinamorentacar.co` y el apex apuntan a `dinamo-rent-a-hlq3oc44l-dinamo-corjar.vercel.app`, que es también el host con el que `vercel crons list` sirve hoy las dos tareas (comprobado el 1-dic-2026 con `vercel alias ls`). `vercel crons list` lo confirma contra lo desplegado: `p2p-check-pending` `0 8 * * *`, `sync-feed-health` `0 7 * * *`, `modified: []`, `undeployed: []`. La evidencia posterior al despliegue que pide Evertec se captura **después** de la primera corrida diaria, el **2-dic-2026 a las 08:00 UTC** (03:00 Colombia): capturarla antes no tiene ninguna corrida diaria que mostrar, y una ventana que empiece antes del último barrido de la recurrencia de 10 minutos (15:40:49 UTC del 1-dic) las arrastra y sale `INCOMPLETA`.
 
@@ -334,3 +336,230 @@ Una vez aprobada la llamada de certificación técnica con Evertec:
      ```bash
      npm run test
      ```
+
+---
+
+## 8. Aviso por correo de la purga (tope de 365 días)
+
+El cron `GET /api/cron/purgar-fotos` (`0 6 * * *`, 06:00 UTC / 01:00 Colombia) avisa 30 días antes
+de que el tope de 365 días borre las fotos del expediente. El correo lo manda
+`src/lib/server/avisosPurga.ts` por la API HTTP de Resend (`POST https://api.resend.com/emails`), sin
+SDK ni dependencia nueva. Sin configuración **no sale el correo** y la purga sigue igual: queda una
+línea `[Purga Fotos] Aviso por correo sin configurar…` en el log y el cron devuelve
+`avisoEnviado: false`.
+
+### 8.1 Variables que hacen falta en Vercel
+
+Se fijan en **Production** (el cron solo corre ahí). No hacen falta en Preview ni en local.
+
+| Variable | Valor | Qué pasa si falta o está mal |
+|---|---|---|
+| `RESEND_API_KEY` | Clave del panel de Resend; empieza por `re_`. Tipo **Secret** | No se manda nada: el log dice «sin configurar» y `avisoEnviado` queda en `false` |
+| `AVISO_PURGA_FROM` | Remitente **verificado en Resend**, con nombre y correo: `Dynamo <avisos@dinamorentacar.com>` | Sin verificar el dominio, Resend responde 403 y el log dice `El aviso por correo falló: HTTP 403` |
+| `AVISO_PURGA_EMAIL` | Destinatario. Admite varios separados por coma: `mostrador@…,gerencia@…`. Los espacios se ignoran | Sin destinatario no hay envío (se trata como «sin configurar») |
+
+- El dominio del remitente debe estar verificado en Resend con los registros DNS que da su panel
+  (SPF y DKIM). El correo del comercio vive en Hostinger (`dinamorentacar.com`): verificar el
+  dominio en Resend **no** cambia el MX ni el buzón, solo añade registros de envío (paso a paso en
+  §8.2).
+- `CRON_SECRET` ya está configurado y sigue siendo obligatorio: sin él el cron responde **401** antes
+  de mirar el correo.
+- Después de añadir o cambiar estas variables hay que **redesplegar**: la función lee el entorno del
+  despliegue, no el del panel.
+- El correo solo sale si hay reservas en la ventana de aviso (`avisoTope > 0`) y la corrida **no** es
+  una simulación. Que no llegue correo con `avisoTope: 0` no es un fallo: no hay nada que avisar.
+- Cada reserva se avisa **una sola vez**. Antes de enviar, la corrida reclama las reservas marcando
+  `avisoTopeEn` de forma atómica: si dos ejecuciones se solapan, solo la que reclama todas manda el
+  correo y la otra no envía nada y suelta lo que hubiera reclamado. Si falta configuración, no se
+  reclama nada. Si el envío falla, el reclamo se suelta (`avisoTopeEn` vuelve a `NULL`) y se reintenta
+  al día siguiente. Si una corrida muere entre la marca y el envío, la marca vence en una hora, muy
+  antes de la corrida diaria siguiente, que reclama la reserva y la avisa. La simulación no marca
+  nada, y `avisoTope` cuenta solo las que aún no se avisaron.
+
+**Cómo añadirlas con la CLI.** El proyecto ya está vinculado (`.vercel/project.json`) y la sesión debe
+ser la del equipo dueño del proyecto; `vercel whoami` lo dice. Cada comando pide el valor por teclado,
+así que no queda en el historial de la terminal:
+
+```bash
+vercel env add RESEND_API_KEY   --environment production --sensitive
+vercel env add AVISO_PURGA_FROM --environment production
+vercel env add AVISO_PURGA_EMAIL --environment production
+```
+
+Valores: la clave `re_…` de Resend, el remitente verificado (`Dynamo <avisos@dinamorentacar.com>`) y los
+destinatarios separados por coma. Si la variable ya existe, añadir `--force` al comando para
+sobrescribirla. Después hay que **redesplegar** la producción actual para que la función lea las
+variables:
+
+```bash
+vercel list --environment production --limit 1
+vercel redeploy <url-de-produccion> --environment production
+```
+
+### 8.2 Verificar el dominio del remitente en Resend
+
+Hace falta una sola vez, antes de que salga el primer correo. El remitente de `AVISO_PURGA_FROM` usa
+`dinamorentacar.com`, el dominio del correo del comercio, que sigue igual en Hostinger.
+
+**El MX del correo del comercio no se toca.** Los registros que pide Resend van en el subdominio
+`send` (`send.dinamorentacar.com`) y en `resend._domainkey`; no en la raíz. Un MX solo afecta al nombre
+que lo lleva, así que el MX de `send` no desvía los buzones de `@dinamorentacar.com`. El MX de la
+raíz (`mx1.hostinger.com` y `mx2.hostinger.com`), su SPF (`v=spf1 include:_spf.mail.hostinger.com
+~all`) y su DMARC se quedan como están. El DKIM de Resend va en `resend._domainkey`, que es un
+nombre propio de Resend y no choca con el DKIM que ya tenga el correo de Hostinger.
+
+1. En Resend → *Domains* → *Add Domain*, escribe `dinamorentacar.com`, elige la región (la más cercana
+   a los destinatarios; por ejemplo `us-east-1`) y pulsa *Add*.
+2. Abre la pestaña *Records* del dominio. Resend da tres registros: un MX en `send`
+   (`feedback-smtp.<región>.amazonses.com`, prioridad 10), un TXT en `send` (SPF
+   `v=spf1 include:amazonses.com ~all`) y un TXT en `resend._domainkey` (la clave DKIM `p=…`). Copia
+   los valores tal como los da Resend; no los escribas a mano.
+3. Añádelos en Hostinger: hPanel → *Dominios* → `dinamorentacar.com` → *DNS / Nameservers* →
+   *Administrar registros DNS*. En el campo *Nombre* pon solo la parte delante del dominio (`send` o
+   `resend._domainkey`): Hostinger le añade el dominio. No crees un TXT en la raíz ni cambies ningún
+   MX que ya exista.
+4. Vuelve a Resend y pulsa *Verify DNS Records*. El estado pasa a `verified`; suele tardar menos de
+   15 min, y hasta 72 h si el DNS tarda en propagar. Si no verifica, el panel señala el registro que
+   falla; pasadas 72 h se puede pulsar *Restart verification*.
+5. Para verlo desde fuera: `dig +short TXT resend._domainkey.dinamorentacar.com` y
+   `dig +short MX send.dinamorentacar.com` deben devolver los valores de Resend (o usar la herramienta
+   <https://dns.email/> que enlaza Resend).
+6. Mientras el dominio no esté `verified`, Resend rechaza los envíos con HTTP 403 y el log del cron
+   dice `El aviso por correo falló: HTTP 403`. Con el dominio verificado, el `curl` de prueba del
+   punto 4 de §8.3 devuelve `200` con `id`.
+
+### 8.3 Cómo comprobarlo sin esperar al cron
+
+**1. Que los tres nombres existan** (no lee ni imprime valores):
+
+```bash
+node scripts/preflight-env-produccion.mjs
+```
+
+El preflight las revisa como **recomendadas**, junto a las requeridas del corte: las tres salen con
+`OK` o `FALTA` y un resumen al final. Si solo interesan estas tres:
+
+```bash
+node scripts/preflight-env-produccion.mjs | grep -E 'RESEND_API_KEY|AVISO_PURGA_(FROM|EMAIL)'
+```
+
+(La alternativa directa es `vercel env ls --environment production | grep -E 'RESEND_API_KEY|AVISO_PURGA_(FROM|EMAIL)'`,
+pero el script devuelve además el código de salida y no depende del formato de la tabla.)
+
+**2. Ver el alcance del aviso sin borrar nada y sin mandar correo:**
+
+```bash
+curl -s -H "Authorization: Bearer $CRON_SECRET" \
+  "https://www.dinamorentacar.co/api/cron/purgar-fotos?dryRun=true"
+```
+
+Lee `avisoTope` (cuántas reservas entran en el tope y aún no se avisaron) y `muestraAviso` (hasta 5 de
+sus códigos; el correo sí lista todas). La simulación
+**no escribe** en la base y devuelve `avisoEnviado: false` **a propósito**: no manda correo. Sirve para
+saber si hay algo que avisar y si el cron responde, no para probar el envío.
+
+**3. Provocar el correo de verdad, en la misma llamada que purga:**
+
+```bash
+curl -s -H "Authorization: Bearer $CRON_SECRET" \
+  "https://www.dinamorentacar.co/api/cron/purgar-fotos"
+```
+
+Sin `?dryRun` el cron **sí borra** las fotos que ya pasaron la retención. Úsalo solo si asumes esa
+purga. Con `avisoTope > 0` el correo sale antes de borrar y la respuesta trae `avisoEnviado: true`
+solo si Resend aceptó el mensaje.
+
+**4. Si no hay ninguna reserva en la ventana**, no se puede ver el correo por el cron sin inventar
+datos. Para comprobar clave, remitente y destinatario, manda un correo de prueba con la misma
+configuración:
+
+```bash
+curl -s https://api.resend.com/emails \
+  -H "Authorization: Bearer $RESEND_API_KEY" \
+  -H 'content-type: application/json' \
+  -d '{"from":"Dynamo <avisos@dinamorentacar.com>","to":["mostrador@dinamorentacar.com"],"subject":"Prueba de aviso de purga","text":"Prueba"}'
+```
+
+Un `200` con `id` confirma la clave y el dominio verificado. No prueba el código de la app, solo la
+configuración que usa.
+
+**5. Panel de Resend → *Emails*:** cada intento de la app aparece con su estado de entrega. Es la vía
+para saber si el proveedor aceptó el correo aunque el buzón no lo muestre. En Vercel, *Logs* filtrado
+por `[Purga Fotos]` muestra el motivo exacto cuando falla (sin configurar, HTTP del proveedor o red
+caída).
+
+El contrato del envío está cubierto sin red por `tests/avisosPurga.test.ts` (proveedor, varios
+destinatarios, sin configuración, HTTP no ok y red caída).
+
+### 8.4 Vigilante de las tareas programadas
+
+Las tres tareas programadas (`purgar-fotos` 06:00 UTC, `sync-feed-health` 07:00 UTC y
+`p2p-check-pending` 08:00 UTC) guardan su última ejecución en la tabla `cron_ejecuciones`
+(una fila por tarea: `ultimaEn`, `ok` y `error`). La escribe la propia tarea al terminar y, si
+falla la escritura del registro, la tarea responde igual: el registro no la tumba.
+
+Qué cuenta como fallo en cada tarea: en `purgar-fotos` y `p2p-check-pending`, una excepción que
+termina la ruta en 500; en `sync-feed-health`, el 503 porque el feed no responde; y en
+`p2p-check-pending`, además, cualquier error por pago o por actualización de token que la ruta
+devuelve dentro de un 200 (`results` con `error` o `expirationErrors`). Un pago que sigue
+`PENDIENTE` en la pasarela sin error no es un fallo.
+
+`GET /api/cron/vigilante` (`0 9 * * *`, 09:00 UTC) corre después de las tres. Revisa la última
+fila de cada tarea y avisa por correo si:
+
+- la última ejecución falló (`ok: false`), con el mensaje de error;
+- la última ejecución correcta tiene más de **26 h** (la tarea no se disparó);
+- la tarea no tiene ningún registro (nunca corrió desde que existe la tabla).
+
+El aviso usa la misma configuración de Resend de §8.1 (`RESEND_API_KEY`, `AVISO_PURGA_FROM`,
+`AVISO_PURGA_EMAIL`): no añade variables nuevas. Sin problemas no manda correo y la respuesta trae
+`alertas: []` y `avisoEnviado: false`. Con problemas la respuesta es 200 con la lista `alertas`
+(tarea, motivo, última ejecución, error) y `avisoEnviado: true` solo si Resend aceptó el mensaje.
+La migración `20261216000000_cron_ejecuciones` crea la tabla y se aplica antes de desplegar el código.
+
+Tirada manual del vigilante (no manda correo si no hay alertas):
+
+```bash
+curl -s -H "Authorization: Bearer $CRON_SECRET" \
+  "https://www.dinamorentacar.co/api/cron/vigilante"
+```
+
+**Cómo desplegarlo** (en este orden; el build de Vercel **no** aplica migraciones):
+
+1. **Aplicar la migración antes del código.** En una terminal con `DIRECT_URL` apuntando a la
+   conexión directa de producción (Neon sin `-pooler`):
+   ```bash
+   npx prisma migrate status    # muestra si falta 20261216000000_cron_ejecuciones
+   npx prisma migrate deploy    # crea la tabla cron_ejecuciones
+   npx prisma migrate status    # debe decir "Database schema is up to date"
+   ```
+   La migración solo crea la tabla, sin backfill. El código anterior la ignora, así que se puede
+   aplicar antes de fusionar sin romper nada. Si se despliega el código sin la tabla, las tres
+   tareas y el vigilante fallan al escribir o leer `cron_ejecuciones`.
+   Comprobación opcional en la consola SQL de Neon:
+   ```sql
+   SELECT column_name FROM information_schema.columns
+   WHERE table_name = 'cron_ejecuciones' ORDER BY ordinal_position;
+   ```
+2. **Fusionar el PR #130.** Confirma antes que las variables de §8.1 (`RESEND_API_KEY`,
+   `AVISO_PURGA_FROM`, `AVISO_PURGA_EMAIL`) están en Production y que `CRON_SECRET` sigue ahí.
+   Pasa el PR de borrador a «ready»: el repo lo fusiona solo cuando el Check queda verde (o
+   fusiónalo a mano si usa `no-automerge`). Vercel despliega `main` solo. Si las variables se
+   añaden después del despliegue, hay que redesplegar (§8.1).
+3. **Comprobar el vigilante.** Espera a que las tres tareas hayan corrido una vez con la versión
+   nueva (06:00, 07:00 y 08:00 UTC) y llama a la ruta del paso anterior:
+   - Respuesta `200` con `alertas: []` y `avisoEnviado: false`: todo corrió bien.
+   - `alertas` con `motivo: "sin_ejecucion"` los primeros días: normal si una tarea aún no ha
+     corrido con la versión nueva; desaparece tras su primera corrida.
+   - `motivo: "fallo"`: la última ejecución de esa tarea terminó con error; el mensaje está en
+     `error` y en *Logs* de Vercel.
+   - `motivo: "atrasada"`: esa tarea lleva más de 26 h sin una ejecución correcta.
+   - Con alertas y el correo configurado, `avisoEnviado: true` y el correo llega a
+     `AVISO_PURGA_EMAIL`; Resend lo muestra en *Emails*. Sin configuración, `avisoEnviado: false`
+     y queda el aviso `[Cron Vigilante] Aviso por correo sin configurar…` en el log.
+   Para ver el registro directo, en la consola SQL de Neon:
+   ```sql
+   SELECT tarea, "ultimaEn", ok, error FROM cron_ejecuciones ORDER BY tarea;
+   ```
+   Reversa: la migración es aditiva y el código anterior ignora la tabla, así que no hace falta
+deshacerla; si se revierte el merge, la tabla se queda sin estorbar.

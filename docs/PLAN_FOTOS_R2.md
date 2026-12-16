@@ -419,9 +419,24 @@ devolución en el ERP.
 
 El aviso sale también por correo (`src/lib/server/avisosPurga.ts`, API HTTP de Resend): a
 `AVISO_PURGA_EMAIL` (uno o varios separados por coma), desde `AVISO_PURGA_FROM` y con
-`RESEND_API_KEY`. La respuesta del cron añade `avisoEnviado`. Si falta configuración, el proveedor
+`RESEND_API_KEY`. El texto lista **todas** las reservas afectadas, no la muestra de cinco de la
+respuesta JSON. La respuesta del cron añade `avisoEnviado`. Si falta configuración, el proveedor
 falla o la corrida es una simulación, no se manda nada y el cron sigue: la purga nunca depende del
 correo.
+
+Cada reserva se avisa **una sola vez**: antes de enviar, el cron reclama la fila escribiendo
+`avisoTopeEn` de forma atómica, y `avisarTope` excluye las ya reclamadas o avisadas, así que la
+corrida del día siguiente y otra corrida solapada no repiten el mismo correo. Si falta
+configuración no se reclama nada; si el proveedor falla, el reclamo se suelta y se reintenta; si la corrida muere a mitad, la marca
+vence a la hora, siempre antes de la corrida diaria siguiente, que reclama la fila y la avisa. La columna llega con la migración
+`20261215000000_reservation_aviso_tope_en`, que se aplica **antes** de desplegar el código.
+
+**Vigilante de tareas programadas:** las tres tareas `/api/cron/*` guardan su última ejecución en
+`cron_ejecuciones` (`ultimaEn`, `ok`, `error`) y `GET /api/cron/vigilante` (`0 9 * * *`) avisa por
+correo con la misma configuración de Resend si una falló, si lleva más de 26 h sin correr o si no
+tiene registro. Migración `20261216000000_cron_ejecuciones`, previa al código. Cubierto por
+`tests/cron.vigilante.test.ts` (alerta por fallo, atraso, borde de 26 h, sin registro, correo y
+registro de ejecución) y `tests/vercel.crons.test.ts`.
 
 Lo que cambia es el orden: primero se borran los objetos en R2 y después se anulan las columnas. Si el
 borrado falla, la fila se queda como está y se reintenta. El script previsto para la Fase 6,
@@ -446,7 +461,7 @@ por defecto y `--aplicar` para escribir.
 | `tests/purga.fotos.test.ts` | borra el objeto antes de anular la columna; R2 caído no purga la fila; una fila `data:` se purga sin llamar a R2 |
 | `tests/reservations.images.test.ts` | sigue validando tipo y tamaño del data URL de entrada, ahora antes de subir |
 
-Comando de cierre: `npm test`, `npx svelte-check --tsconfig ./tsconfig.json --threshold error` y
+Comando de cierre: `npm test`, `npm run test:postgres` (levanta un Postgres temporal y corre las suites que necesitan motor real, incluidas las de las fotos cifradas), `npx svelte-check --tsconfig ./tsconfig.json --threshold error` y
 `npm run lint`, más una prueba manual contra el bucket real (subir, firmar, descargar, borrar) antes de
 aplicar el backfill en producción.
 
@@ -521,7 +536,8 @@ si fuera un data URL y el ERP la trataría como imagen rota. Mientras no exista 
   correo, contador de purgas por tope, idempotencia, fila que deja de cumplir entre lectura y escritura,
   firma sin cédula, recientes, lotes, orden por el reloj real `COALESCE(returnedAt, returnDate)` y el
   tope que manda aunque `returnedAt` traiga una fecha futura). El envío en sí lo cubre
-  `tests/avisosPurga.test.ts` (7 tests, con un `fetch` de mentira: proveedor, varios destinatarios, sin
+  `tests/avisosPurga.test.ts` (9 tests, con un `fetch` de mentira: proveedor, varios destinatarios, lista
+  completa de reservas, sin
   configuración, HTTP no ok y red caída).
 - **Respuesta del cron:** contadores (`pendientesIniciales`, `procesadas`, `purgadas`, `purgadasPorTope`,
   `restantes`, `pasadas`, `completada`), el aviso previo (`avisoTope` y `muestraAviso`) y `muestra` con

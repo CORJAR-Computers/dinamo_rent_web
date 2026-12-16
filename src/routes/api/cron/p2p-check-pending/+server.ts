@@ -3,6 +3,7 @@ import { db } from '#lib/server/db.js';
 import { isTokenExpired, queryPaymentSession } from '#lib/server/placetopay.js';
 import { bumpSyncRevision } from '#lib/server/syncEvents.js';
 import { isCronAuthorized } from '#lib/server/cronAuth.js';
+import { registrarEjecucion } from '#lib/server/cronEjecuciones.js';
 
 /**
  * Filas que cada barrido lee como maximo: tokens vencidos y pagos PENDIENTE.
@@ -258,6 +259,20 @@ export const GET: RequestHandler = async ({ request, url }) => {
       );
     }
 
+    // La sonda responde 200 aunque una consulta a la pasarela o una actualización
+    // de token haya fallado. Para el vigilante eso es un fallo de la tarea: la
+    // corrida no hizo todo su trabajo y hay que mirarla.
+    const errores = [
+      ...expirationErrors.map((e) => `${e.code}: ${e.error}`),
+      ...results.flatMap((r) =>
+        'error' in r && typeof r.error === 'string' ? [`${r.code}: ${r.error}`] : []
+      ),
+    ];
+    await registrarEjecucion(db, 'p2p-check-pending', {
+      ok: errores.length === 0,
+      error: errores.length === 0 ? null : `${errores.length} error(es): ${errores[0]}`,
+    });
+
     return Response.json({
       ok: true,
       timestamp: new Date().toISOString(),
@@ -271,6 +286,10 @@ export const GET: RequestHandler = async ({ request, url }) => {
     });
   } catch (err) {
     console.error('[Cronjob P2P Error]:', err);
+    await registrarEjecucion(db, 'p2p-check-pending', {
+      ok: false,
+      error: (err as Error).message,
+    });
     return Response.json({ ok: false, error: (err as Error).message }, { status: 500 });
   }
 };

@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { TAREAS_CRON } from '../src/lib/server/cronEjecuciones.js';
+
 
 /**
  * `vercel.json` es la programación real de las tareas del proyecto: lo que diga
@@ -31,11 +33,31 @@ describe('vercel.json — programación de las tareas', () => {
 		expect(scheduleOf('/api/cron/purgar-fotos')).toEqual(['0 6 * * *']);
 	});
 
+	it('el vigilante corre a las 09:00 UTC, después de las otras tres tareas', () => {
+		expect(scheduleOf('/api/cron/vigilante')).toEqual(['0 9 * * *']);
+		// Si se moviera la sonda a más tarde, el vigilante avisaría de un retraso
+		// normal y no de un fallo; tiene que ir después de la última (08:00).
+		const horas = crons
+			.filter((cron) => cron.path !== '/api/cron/vigilante')
+			.map((cron) => Number(cron.schedule.split(' ')[1]));
+		expect(Math.max(...horas)).toBeLessThan(9);
+	});
+
+	it('TAREAS_CRON coincide con los crons de vercel.json sin contar el vigilante', () => {
+		const rutas = crons
+			.map((cron) => cron.path)
+			.filter((path) => path !== '/api/cron/vigilante')
+			.sort();
+
+		expect(TAREAS_CRON.map((tarea) => `/api/cron/${tarea}`).sort()).toEqual(rutas);
+	});
+
 	it('no hay tareas de más ni ninguna cada 10 minutos', () => {
 		expect(crons.map((cron) => cron.path).sort()).toEqual([
 			'/api/cron/p2p-check-pending',
 			'/api/cron/purgar-fotos',
-			'/api/cron/sync-feed-health'
+			'/api/cron/sync-feed-health',
+			'/api/cron/vigilante'
 		]);
 
 		expect(crons.some((cron) => cron.schedule.includes('*/10'))).toBe(false);

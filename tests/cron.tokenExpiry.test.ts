@@ -22,6 +22,8 @@ const state = vi.hoisted(() => ({
 	paymentUpdates: [] as Obj[],
 	reservationUpdates: [] as Obj[],
 	syncLogs: [] as Obj[],
+	cronEjecuciones: [] as Obj[],
+	findManyFalla: false,
 	queryCalls: [] as string[],
 	queryTimeouts: [] as Array<number | null>,
 	firstQueryFails: false,
@@ -55,6 +57,7 @@ vi.mock('#lib/server/db.js', () => {
 	const db = {
 		payment: {
 			findMany: async (args: Obj) => {
+				if (state.findManyFalla) throw new Error('base caída');
 				state.findManyArgs.push(args);
 				// La primera consulta del cron es la de vigencia de tokens; la
 				// segunda, los pagos PENDIENTE.
@@ -76,6 +79,16 @@ vi.mock('#lib/server/db.js', () => {
 			create: async (args: Obj) => {
 				state.syncLogs.push(args);
 				return { id: 'log_1', ...(args.data as Obj) };
+			}
+		},
+		// Registro de la última ejecución de la tarea (`cronEjecuciones.ts`).
+		cronEjecucion: {
+			upsert: async (args: Obj) => {
+				const datos = { ...(args.create as Obj), ...(args.update as Obj) };
+				const existente = state.cronEjecuciones.find((fila) => fila.tarea === datos.tarea);
+				if (existente) Object.assign(existente, datos);
+				else state.cronEjecuciones.push(datos);
+				return datos;
 			}
 		},
 		// `nextSyncRevision` pide la secuencia global dentro de la transacción.
@@ -148,6 +161,8 @@ beforeEach(() => {
 	state.paymentUpdates = [];
 	state.reservationUpdates = [];
 	state.syncLogs = [];
+	state.cronEjecuciones = [];
+	state.findManyFalla = false;
 	state.queryCalls = [];
 	state.queryTimeouts = [];
 	state.firstQueryFails = false;
@@ -518,5 +533,79 @@ describe('cron diario — autorización de la sonda', () => {
 		const res = await run('');
 
 		expect(res.status).toBe(401);
+	});
+});
+
+describe('cron diario — registro de la ejecución', () => {
+	it('registra la ejecución correcta en cron_ejecuciones', async () => {
+		const res = await run();
+
+		expect(res.status).toBe(200);
+		expect(state.cronEjecuciones).toHaveLength(1);
+		expect(state.cronEjecuciones[0]).toMatchObject({
+			tarea: 'p2p-check-pending',
+			ok: true,
+			error: null
+		});
+		expect(state.cronEjecuciones[0].ultimaEn).toBeInstanceOf(Date);
+	});
+
+	it('registra el fallo cuando la corrida termina en 500', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		state.findManyFalla = true;
+
+		const res = await run();
+
+		expect(res.status).toBe(500);
+		expect(state.cronEjecuciones).toHaveLength(1);
+		expect(state.cronEjecuciones[0]).toMatchObject({
+			tarea: 'p2p-check-pending',
+			ok: false,
+			error: 'base caída'
+		});
+	});
+
+	it('registra ok:false si la pasarela responde con error, aunque la ruta devuelva 200', async () => {
+		state.pending = [pendingPayment()];
+		state.query = { ok: false, status: 'PENDING', message: 'timeout de la pasarela' };
+
+		const res = await run();
+		const body = (await res.json()) as Obj;
+
+		expect(res.status).toBe(200);
+		expect(body.ok).toBe(true);
+		// El detalle del error sigue en la respuesta.
+		expect(JSON.stringify(body.results)).toContain('timeout de la pasarela');
+		expect(state.cronEjecuciones).toHaveLength(1);
+		expect(state.cronEjecuciones[0]).toMatchObject({
+			tarea: 'p2p-check-pending',
+			ok: false
+		});
+		expect(String(state.cronEjecuciones[0].error)).toContain('timeout de la pasarela');
+	});
+
+	it('un pago que sigue PENDIENTE sin error deja la ejecución como correcta', async () => {
+		state.pending = [pendingPayment()];
+		state.query = { ok: true, status: 'PENDING', message: 'Sin veredicto' };
+
+		const res = await run();
+
+		expect(res.status).toBe(200);
+		expect(state.cronEjecuciones).toHaveLength(1);
+		expect(state.cronEjecuciones[0]).toMatchObject({
+			tarea: 'p2p-check-pending',
+			ok: true,
+			error: null
+		});
+	});
+
+	it('una petición no autorizada no registra ejecución', async () => {
+		vi.stubEnv('NODE_ENV', 'production');
+		vi.stubEnv('CRON_SECRET', 'secreto-real');
+
+		const res = await run('?test=true');
+
+		expect(res.status).toBe(401);
+		expect(state.cronEjecuciones).toHaveLength(0);
 	});
 });

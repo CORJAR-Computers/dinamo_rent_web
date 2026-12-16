@@ -12,6 +12,10 @@
     {
       "path": "/api/cron/purgar-fotos",
       "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/cron/vigilante",
+      "schedule": "0 9 * * *"
     }
   ]
 }

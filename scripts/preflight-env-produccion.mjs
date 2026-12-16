@@ -43,7 +43,10 @@ const REQUERIDAS = [
 /** Útiles pero no bloqueantes: si faltan, se avisa y se sigue. */
 const RECOMENDADAS = [
   ['DESKTOP_SYNC_TOKEN', 'token del sync de escritorio'],
-  ['P2P_PAYMENT_METHODS', 'métodos de pago ofrecidos (tiene valor por defecto)']
+  ['P2P_PAYMENT_METHODS', 'métodos de pago ofrecidos (tiene valor por defecto)'],
+  ['RESEND_API_KEY', 'envío del aviso de la purga por Resend (clave re_…)'],
+  ['AVISO_PURGA_FROM', 'remitente verificado del aviso de la purga'],
+  ['AVISO_PURGA_EMAIL', 'destinatarios del aviso de la purga, separados por coma']
 ];
 
 const ENTORNOS = ['production', 'preview', 'development'];
