@@ -21,14 +21,22 @@ export const POST = async ({ request, cookies, getClientAddress }: RequestEvent)
   }
 
   try {
-    const body = await request.json();
-    const { reservationId, amount, concept, description } = body || {};
+    let body: Record<string, unknown>;
+    try {
+      body = await request.json();
+    } catch {
+      return Response.json({ ok: false, error: 'El cuerpo debe ser JSON válido' }, { status: 400 });
+    }
+    const { amount, concept, description } = body || {};
+    const reservationId = typeof body?.reservationId === 'string' ? body.reservationId.trim() : '';
 
     if (!reservationId) {
       return Response.json({ ok: false, error: 'reservationId es obligatorio' }, { status: 400 });
     }
 
-    const numericAmount = Math.round(Number(amount));
+    // Solo números o textos numéricos: un booleano (`true` → 1) no es un monto.
+    const numericAmount =
+      typeof amount === 'number' || typeof amount === 'string' ? Math.round(Number(amount)) : NaN;
     if (isNaN(numericAmount) || numericAmount <= 0) {
       return Response.json({ ok: false, error: 'El monto a cobrar debe ser un valor mayor a cero (COP)' }, { status: 400 });
     }

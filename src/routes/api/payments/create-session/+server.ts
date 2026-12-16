@@ -42,8 +42,13 @@ export const POST: RequestHandler = async ({ request, url, getClientAddress }) =
         }
       );
     }
-    const body = await request.json();
-    const { reservationId } = body || {};
+    let body: { reservationId?: unknown };
+    try {
+      body = await request.json();
+    } catch {
+      return Response.json({ ok: false, error: 'El cuerpo debe ser JSON válido' }, { status: 400 });
+    }
+    const reservationId = typeof body?.reservationId === 'string' ? body.reservationId.trim() : '';
 
     if (!reservationId) {
       return Response.json({ ok: false, error: 'reservationId es obligatorio' }, { status: 400 });

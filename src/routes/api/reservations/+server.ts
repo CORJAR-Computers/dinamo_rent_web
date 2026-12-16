@@ -24,6 +24,12 @@ import {
 } from '#lib/server/reservationView.js';
 import { calcTaxes } from '#lib/utils/taxes.js';
 import { rentalWindow } from '#lib/utils/rentalDays.js';
+import {
+  CAMPOS_OCUPANTE,
+  contarSolapes,
+  whereOcupantes,
+  ymdDe,
+} from '#lib/server/disponibilidad.js';
 
 export const GET: RequestHandler = async ({ url, cookies, getClientAddress }) => {
   try {
@@ -112,6 +118,31 @@ export const GET: RequestHandler = async ({ url, cookies, getClientAddress }) =>
   }
 };
 
+type ReservaBody = {
+  vehicleId?: string;
+  pickupDate?: string;
+  returnDate?: string;
+  pickupTime?: string;
+  returnTime?: string;
+  pickupLocation?: string;
+  returnLocation?: string;
+  customerName?: string;
+  customerLastname?: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  customerIdType?: string;
+  customerIdNumber?: string;
+  customerLicense?: string;
+  customerLicenseExp?: string;
+  docPhotoUrl?: unknown;
+  licensePhotoUrl?: unknown;
+  signatureDataUrl?: unknown;
+  insurancePlan?: string;
+  extras?: unknown;
+  termsAccepted?: boolean;
+  notes?: string;
+};
+
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
   try {
     // Control de tasa anti-spam / anti-bot: máximo 15 solicitudes de reserva cada 10 min por IP
@@ -142,7 +173,16 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
         }
       );
     }
-    const b = await request.json();
+    let b: ReservaBody;
+    try {
+      b = (await request.json()) as ReservaBody;
+    } catch {
+      return Response.json(
+        { ok: false, error: 'El cuerpo de la solicitud debe ser JSON válido' },
+        { status: 400 }
+      );
+    }
+    if (!b || typeof b !== 'object') b = {};
     const {
       vehicleId,
       pickupDate,
@@ -166,7 +206,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
       signatureDataUrl,
       termsAccepted,
       notes,
-    } = b || {};
+    } = b;
 
     if (!vehicleId || !pickupDate || !returnDate || !customerName || !customerEmail || !customerPhone || !customerIdNumber) {
       return Response.json({ ok: false, error: 'Faltan campos obligatorios para la reserva' }, { status: 400 });
@@ -245,74 +285,31 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
       return Response.json({ ok: false, error: 'El vehículo seleccionado no está disponible temporalmente' }, { status: 400 });
     }
 
-    const start = new Date(pickupDate);
-    const end = new Date(returnDate);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    const pickupYmd = ymdDe(pickupDate);
+    const returnYmd = ymdDe(returnDate);
+    if (!pickupYmd || !returnYmd) {
       return Response.json({ ok: false, error: 'Las fechas de entrega y devolución no son válidas' }, { status: 400 });
     }
+    const start = new Date(`${pickupYmd}T00:00:00.000Z`);
+    const end = new Date(`${returnYmd}T00:00:00.000Z`);
 
     // La devolución debe ser posterior a la entrega considerando las horas:
     // un mismo día es válido si se devuelve más tarde de lo que se recogió.
-    if (!rentalWindow(String(pickupDate), cleanPickupTime, String(returnDate), cleanReturnTime)) {
+    const ventana = rentalWindow(pickupYmd, cleanPickupTime, returnYmd, cleanReturnTime);
+    if (!ventana) {
       return Response.json(
         { ok: false, error: 'La fecha y hora de devolución deben ser posteriores a las de entrega' },
         { status: 400 }
       );
     }
 
-    // Verificación de solapamiento de fechas y unidades disponibles en PostgreSQL
     const unitsAvailable = vehicle.units || 1;
-    const activeReservationsCount = await db.reservation.count({
-      where: {
-        vehicleId: vehicle.id,
-        status: { in: ['CONFIRMADA', 'PAGADA', 'EN_CURSO'] },
-        pickupDate: { lte: end },
-        returnDate: { gte: start },
-      },
-    });
-
-    if (activeReservationsCount >= unitsAvailable) {
-      return Response.json(
-        {
-          ok: false,
-          error: 'El vehículo no está disponible para las fechas seleccionadas. Por favor elige otro vehículo o fechas.',
-        },
-        { status: 409 }
-      );
-    }
 
     // === GESTIÓN DE CLIENTE (CERO DUPLICADOS) ===
     const cleanDoc = String(customerIdNumber).trim();
     const cleanEmail = String(customerEmail).trim().toLowerCase();
     const cleanPhone = String(customerPhone).trim();
     const fullName = `${customerName.trim()} ${(customerLastname || '').trim()}`.trim();
-
-    // El documento se guarda cifrado (IV aleatorio), así que la identidad del
-    // cliente se resuelve por su índice ciego, que es la clave única real.
-    const customer = await db.customer.upsert({
-      where: { docNumberHash: hashDocumento(cleanDoc) },
-      create: {
-        docType: cleanDocType,
-        docNumber: cleanDoc,
-        names: customerName.trim(),
-        lastnames: (customerLastname || '').trim(),
-        fullName,
-        email: cleanEmail,
-        phone: cleanPhone,
-        license: customerLicense?.trim() || null,
-        licenseExp: customerLicenseExp?.trim() || null,
-      },
-      update: {
-        docType: cleanDocType,
-        names: customerName.trim(),
-        lastnames: (customerLastname || '').trim(),
-        fullName,
-        email: cleanEmail,
-        phone: cleanPhone,
-        license: customerLicense?.trim() || undefined,
-        licenseExp: customerLicenseExp?.trim() || undefined,
-      },
-    });
 
     const days = Math.max(
       1,
@@ -353,6 +350,47 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
     const blockCode = genBlockCode();
 
     const result = await db.$transaction(async (txn) => {
+      // Bloqueo por vehículo dentro de la transacción: dos altas simultáneas no
+      // pueden leer la misma disponibilidad y llevarse la última unidad.
+      await txn.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${vehicle.id}))`;
+
+      // Disponibilidad por ventana real (fecha y hora). Solo ocupan las reservas
+      // activas cuyas horas se pisan de verdad con las pedidas.
+      const candidatas = await txn.reservation.findMany({
+        where: whereOcupantes(vehicle.id, pickupYmd, returnYmd),
+        select: CAMPOS_OCUPANTE,
+      });
+      if (contarSolapes(candidatas, ventana) >= unitsAvailable) {
+        return null;
+      }
+
+      // El documento se guarda cifrado (IV aleatorio), así que la identidad del
+      // cliente se resuelve por su índice ciego, que es la clave única real.
+      const customer = await txn.customer.upsert({
+        where: { docNumberHash: hashDocumento(cleanDoc) },
+        create: {
+          docType: cleanDocType,
+          docNumber: cleanDoc,
+          names: customerName.trim(),
+          lastnames: (customerLastname || '').trim(),
+          fullName,
+          email: cleanEmail,
+          phone: cleanPhone,
+          license: customerLicense?.trim() || null,
+          licenseExp: customerLicenseExp?.trim() || null,
+        },
+        update: {
+          docType: cleanDocType,
+          names: customerName.trim(),
+          lastnames: (customerLastname || '').trim(),
+          fullName,
+          email: cleanEmail,
+          phone: cleanPhone,
+          license: customerLicense?.trim() || undefined,
+          licenseExp: customerLicenseExp?.trim() || undefined,
+        },
+      });
+
       const reservation = await txn.reservation.create({
         data: {
           code,
@@ -430,6 +468,16 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 
       return reservation;
     });
+
+    if (!result) {
+      return Response.json(
+        {
+          ok: false,
+          error: 'El vehículo no está disponible para las fechas seleccionadas. Por favor elige otro vehículo o fechas.',
+        },
+        { status: 409 }
+      );
+    }
 
     return Response.json({
       ok: true,

@@ -61,7 +61,7 @@ vi.mock("#lib/server/db.js", () => {
       findFirst: async () => null,
     },
     reservation: {
-      count: async () => 0,
+      findMany: async () => [],
       findUnique: async () => null,
       create: async (args: Obj) => {
         const data = args.data as Obj;

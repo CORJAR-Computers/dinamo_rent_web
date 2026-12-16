@@ -192,7 +192,9 @@ class BookingStore {
             const params = new URLSearchParams({
                 vehicleId: this.selectedVehicle.id,
                 pickupDate: this.pickupDate,
-                returnDate: this.returnDate
+                returnDate: this.returnDate,
+                pickupTime: this.pickupTime,
+                returnTime: this.returnTime
             });
             const res = await fetch(`/api/reservations/check-availability?${params.toString()}`);
             const data = await res.json();
