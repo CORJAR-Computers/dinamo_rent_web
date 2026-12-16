@@ -25,45 +25,45 @@
     ctx.lineJoin = 'round';
   });
 
-  function getCoordinates(e: MouseEvent | TouchEvent | PointerEvent): { x: number; y: number } {
+  function getCoordinates(e: PointerEvent): { x: number; y: number } {
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
-    if ('touches' in e && e.touches.length > 0) {
-      const touch = e.touches[0];
-      return {
-        x: touch.clientX - rect.left,
-        y: touch.clientY - rect.top
-      };
-    } else {
-      const me = e as MouseEvent;
-      return {
-        x: me.clientX - rect.left,
-        y: me.clientY - rect.top
-      };
-    }
+    return {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top
+    };
   }
 
-  function startDrawing(e: MouseEvent | TouchEvent | PointerEvent) {
-    if (!ctx) return;
-    if ('preventDefault' in e) e.preventDefault();
+  // Solo eventos de puntero: un mismo trazo (mouse, dedo o lápiz) llega una vez,
+  // no dos como cuando convivían mouse, touch y pointer en el mismo canvas.
+  function startDrawing(e: PointerEvent) {
+    if (!ctx || !canvas) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    // Captura del puntero: el trazo sigue y termina aunque el puntero salga del
+    // recuadro; sin ella, soltar fuera dejaba el dibujo activo al volver.
+    canvas.setPointerCapture(e.pointerId);
     isDrawing = true;
     const { x, y } = getCoordinates(e);
     ctx.beginPath();
     ctx.moveTo(x, y);
   }
 
-  function draw(e: MouseEvent | TouchEvent | PointerEvent) {
+  function draw(e: PointerEvent) {
     if (!isDrawing || !ctx) return;
-    if ('preventDefault' in e) e.preventDefault();
+    e.preventDefault();
     const { x, y } = getCoordinates(e);
     ctx.lineTo(x, y);
     ctx.stroke();
     hasSignature = true;
   }
 
-  function stopDrawing() {
+  function stopDrawing(e: PointerEvent) {
     if (!isDrawing) return;
     isDrawing = false;
+    if (canvas?.hasPointerCapture(e.pointerId)) {
+      canvas.releasePointerCapture(e.pointerId);
+    }
     if (canvas && hasSignature) {
       booking.signatureDataUrl = canvas.toDataURL('image/png');
     }
@@ -97,16 +97,10 @@
     <canvas
       bind:this={canvas}
       class="w-full h-full cursor-crosshair touch-none"
-      onmousedown={startDrawing}
-      onmousemove={draw}
-      onmouseup={stopDrawing}
-      onmouseleave={stopDrawing}
       onpointerdown={startDrawing}
       onpointermove={draw}
       onpointerup={stopDrawing}
-      ontouchstart={startDrawing}
-      ontouchmove={draw}
-      ontouchend={stopDrawing}
+      onpointercancel={stopDrawing}
     ></canvas>
 
     {#if !hasSignature}

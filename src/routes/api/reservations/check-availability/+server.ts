@@ -17,7 +17,9 @@ export const GET: RequestHandler = async ({ url }) => {
     const start = new Date(pickupDate);
     const end = new Date(returnDate);
 
-    if (isNaN(start.getTime()) || isNaN(end.getTime()) || end <= start) {
+    // La misma fecha es válida cuando se devuelve más tarde ese día, igual que
+    // en POST /api/reservations; solo se rechaza una devolución anterior.
+    if (isNaN(start.getTime()) || isNaN(end.getTime()) || end < start) {
       return Response.json(
         { ok: false, error: 'Rango de fechas inválido' },
         { status: 400 }

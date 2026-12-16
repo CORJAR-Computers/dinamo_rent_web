@@ -201,8 +201,14 @@ class BookingStore {
                 this.availabilityMessage = data.reason || '';
                 return this.isAvailableForSelectedDates;
             }
+            // Sin respuesta clara no se inventa un conflicto: si antes falló una
+            // consulta, el aviso viejo no puede quedarse pegado en el modal.
+            this.isAvailableForSelectedDates = true;
+            this.availabilityMessage = '';
             return true;
         } catch {
+            this.isAvailableForSelectedDates = true;
+            this.availabilityMessage = '';
             return true;
         } finally {
             this.checkingAvailability = false;
