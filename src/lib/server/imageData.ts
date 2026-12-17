@@ -18,11 +18,15 @@ import { createHash } from 'node:crypto';
 const MIME_PERMITIDOS = ['image/jpeg', 'image/png', 'image/webp'];
 
 /**
- * Tope del data URL completo de una reserva (~1,5 MB de base64). El compresor
+ * Tope del data URL completo de una reserva (~900 KB de base64). El compresor
  * deja las fotos muy por debajo (1280 px, calidad 0,75), así que no rechaza nada
  * legítimo y evita que una petición infle la base.
+ *
+ * Tres fotos a este tope suman 3,6 millones de caracteres. `?code=` es la
+ * unica ruta del feed que sirve las fotos, y con este tope su respuesta cabe
+ * con margen bajo el limite de 4,5 MB de una funcion de Vercel.
  */
-const MAX_DATA_URL_CHARS = 2_000_000;
+export const MAX_DATA_URL_CHARS = 1_200_000;
 
 /**
  * Tope de la foto de un vehículo ya decodificada. El compresor del panel la deja
@@ -172,7 +176,8 @@ export function validarImagenDataUrl(valor: unknown, campo: string): ImagenValid
 	}
 
 	if (limpio.length > MAX_DATA_URL_CHARS) {
-		return { valor: null, error: `${campo} supera el tamaño máximo permitido (1,5 MB).` };
+		const kb = Math.round((MAX_DATA_URL_CHARS * 3) / 4 / 1000);
+		return { valor: null, error: `${campo} supera el tamaño máximo permitido (${kb} KB).` };
 	}
 
 	return { valor: limpio };

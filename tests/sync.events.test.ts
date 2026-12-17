@@ -42,7 +42,19 @@ vi.mock('#lib/server/db.js', () => ({
 			findMany: async (args: Obj) => {
 				state.findManyArgs.push(args);
 				if (state.explota) throw new Error('column "syncRevision" does not exist');
-				return state.rows.slice(0, args.take as number);
+				const select = args.select as Obj | undefined;
+				// Aplica el `select` de Prisma: sin esto, las fotos guardadas
+				// seguirían saliendo aunque la consulta no las pida.
+				return state.rows.slice(0, args.take as number).map((fila) => {
+					if (!select) return fila;
+					const salida: Obj = {};
+					for (const [clave, incluido] of Object.entries(select)) {
+						if ((incluido === true || (incluido && typeof incluido === 'object')) && clave in fila) {
+							salida[clave] = fila[clave];
+						}
+					}
+					return salida;
+				});
 			}
 		},
 		// Salud del feed: el endpoint deja como mucho una fila por hora.
@@ -187,6 +199,30 @@ describe('GET /api/sync/events — payload', () => {
 		// El cursor avanza a 2: la revisión 3 llega en la siguiente consulta.
 		expect(body.nextSince).toBe(2);
 		expect(state.findManyArgs[0].take).toBe(3);
+	});
+
+	it('no pide ni entrega las fotos del expediente en el feed', async () => {
+		const foto = `data:image/webp;base64,${'A'.repeat(2_000_000)}`;
+		state.rows = [
+			reservation(5, {
+				docPhotoUrl: foto,
+				licensePhotoUrl: foto,
+				signatureDataUrl: foto
+			})
+		];
+
+		const res = await run('?since=4');
+		const texto = await res.text();
+		const body = JSON.parse(texto) as Obj & { reservations: Obj[] };
+		const select = state.findManyArgs[0].select as Obj;
+
+		expect(res.status).toBe(200);
+		for (const campo of ['docPhotoUrl', 'licensePhotoUrl', 'signatureDataUrl']) {
+			expect(select, campo).not.toHaveProperty(campo);
+			expect(body.reservations[0], campo).not.toHaveProperty(campo);
+		}
+		expect(texto).not.toContain('data:image');
+		expect(texto.length).toBeLessThan(10_000);
 	});
 
 	it('sin novedades conserva el cursor y no inventa eventos', async () => {

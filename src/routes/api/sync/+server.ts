@@ -113,9 +113,11 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
 
       return Response.json({
         ok: true,
-        // Las fotos del expediente viajan cifradas en la base; el `select` las
-        // pide y la extensión de Prisma las descifra antes de responder, que es
-        // lo que el ERP necesita.
+        // Esta es la única ruta del feed que sirve las fotos del expediente.
+        // Viajan cifradas en la base; el `select` las pide y la extensión de
+        // Prisma las descifra antes de responder. El tope por foto
+        // (`MAX_DATA_URL_CHARS`) garantiza que la respuesta quepa bajo el
+        // límite de 4,5 MB de Vercel.
         reservation,
       });
     }
@@ -144,8 +146,10 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
           customer: true,
         },
         // La marca del aviso de purga es interna de la web: el ERP no la usa y
-        // el contrato del respaldo no cambia.
-        omit: { avisoTopeEn: true },
+        // el contrato del respaldo no cambia. Las fotos del expediente tampoco
+        // viajan aquí: la página puede llegar a 50 reservas y el ERP las pide
+        // por `?code=<código>`.
+        omit: { avisoTopeEn: true, ...SIN_FOTOS_EXPEDIENTE },
         // Más recientes primero: una reserva atascada no puede tapar a las que
         // se crean después. `id` desempata para que la página sea estable.
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],

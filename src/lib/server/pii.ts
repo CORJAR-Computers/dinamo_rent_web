@@ -25,8 +25,8 @@ import {
  *  - Se descifran cuando la consulta las trae. La extensión solo toca las claves
  *    presentes en la fila, de modo que un `select` que no las pida no paga nada;
  *    los listados que leen la fila entera sin mostrarlas las omiten (`omit`) y
- *    las rutas que las sirven al ERP (`/api/sync` y `/api/sync/events`) las
- *    piden a propósito.
+ *    la única ruta que las sirve al ERP (`/api/sync?code=`) las pide a
+ *    propósito. El feed incremental y `?pending=true` no las traen.
  *  - Su sitio definitivo sigue siendo un almacén de objetos con cifrado en
  *    reposo propio: ahí no habría que descifrar nada para servirlas.
  *
@@ -74,8 +74,9 @@ export const CAMPOS_IMAGENES_RESERVA = [
 
 /**
  * `omit` de Prisma para las consultas que traen la fila entera pero no sirven el
- * expediente (listados del panel y operaciones de pago). Sin él la extensión
- * descifraría hasta 6 MB por reserva para nada: son tres data URLs de 2 MB.
+ * expediente (listados del panel, operaciones de pago, `?pending=true` y el
+ * feed incremental). Sin él la extensión descifraría hasta 3,6 MB por reserva
+ * para nada.
  */
 export const SIN_FOTOS_EXPEDIENTE = {
   docPhotoUrl: true,

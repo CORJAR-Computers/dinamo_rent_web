@@ -180,9 +180,40 @@ describe('GET /api/sync?pending=true — hambre del respaldo', () => {
 		const res = await run();
 		const body = (await res.json()) as Obj & { reservations: Obj[] };
 
-		expect(state.findManyArgs[0].omit).toEqual({ avisoTopeEn: true });
+		expect(state.findManyArgs[0].omit).toEqual({
+			avisoTopeEn: true,
+			docPhotoUrl: true,
+			licensePhotoUrl: true,
+			signatureDataUrl: true
+		});
 		expect(body.reservations[0]).not.toHaveProperty('avisoTopeEn');
 		// El resto de la fila sigue llegando.
+		expect(body.reservations[0].code).toBe('DIN-2026-1');
+	});
+
+	it('no entrega las fotos del expediente aunque la reserva las tenga', async () => {
+		// Tres fotos del tamaño que admitía el tope anterior: la página no puede
+		// arrastrarlas ni descifrarlas.
+		const foto = `data:image/webp;base64,${'A'.repeat(2_000_000)}`;
+		state.rows = [
+			{
+				...pendiente(1, new Date('2026-01-01T00:00:00.000Z')),
+				docPhotoUrl: foto,
+				licensePhotoUrl: foto,
+				signatureDataUrl: foto
+			}
+		];
+
+		const res = await run();
+		const texto = await res.text();
+		const body = JSON.parse(texto) as Obj & { reservations: Obj[] };
+
+		expect(res.status).toBe(200);
+		for (const campo of ['docPhotoUrl', 'licensePhotoUrl', 'signatureDataUrl']) {
+			expect(body.reservations[0], campo).not.toHaveProperty(campo);
+		}
+		expect(texto).not.toContain('data:image');
+		expect(texto.length).toBeLessThan(10_000);
 		expect(body.reservations[0].code).toBe('DIN-2026-1');
 	});
 
