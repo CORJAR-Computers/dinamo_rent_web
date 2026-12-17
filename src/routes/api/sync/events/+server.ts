@@ -144,10 +144,11 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
 			nextSince,
 			hasMore,
 			count: reservations.length,
-			// Las fotos del expediente no viajan en el feed: tres de 2 MB por
-			// reserva pueden superar el límite de 4,5 MB de Vercel con una sola
-			// página. El `select` no las pide (así ni se descifran) y el ERP las
-			// obtiene por `GET /api/sync?code=<código>` cuando las necesita.
+			// Las fotos del expediente no viajan en el feed: tres fotos por
+			// reserva (hasta 6 MB con las heredadas de 2 MB) pueden superar el
+			// límite de 4,5 MB de Vercel por página. El `select` no las pide
+			// (así ni se descifran) y el ERP las obtiene por
+			// `GET /api/sync?code=<código>` cuando las necesita.
 			reservations,
 		});
 	} catch (e) {

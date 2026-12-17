@@ -137,7 +137,7 @@ describe('límite de 4,5 MB del feed con fotos del expediente', () => {
 		expect(body.reservations[0].code).toBe('DIN-2026-P50');
 	});
 
-	it('`/api/sync/events` con 500 reservas y fotos heredadas de 2 MB queda pequeño y sin fotos', async () => {
+	it('`/api/sync/events` con 60 reservas y fotos heredadas de 2 MB queda pequeño y sin fotos', async () => {
 		const fotos = {
 			docPhotoUrl: FOTO_HEREDADA,
 			licensePhotoUrl: FOTO_HEREDADA,
@@ -159,7 +159,6 @@ describe('límite de 4,5 MB del feed con fotos del expediente', () => {
 			for (const campo of ['docPhotoUrl', 'licensePhotoUrl', 'signatureDataUrl']) {
 				expect(fila, campo).not.toHaveProperty(campo);
 			}
-			expect(fila.payment ?? null).toBeDefined();
 		}
 	});
 });

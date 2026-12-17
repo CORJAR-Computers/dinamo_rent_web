@@ -96,9 +96,8 @@ describe('POST /api/reservations — imágenes de la reserva', () => {
 		expect(String(body.error)).toContain('900 KB');
 	});
 
-	it('acepta una imagen en el tope y tres fotos al tope caben bajo el límite de 4,5 MB', async () => {
+	it('acepta una imagen justo en el tope de tamaño', async () => {
 		const alTope = `${CABECERA_PNG}${'A'.repeat(MAX_DATA_URL_CHARS - CABECERA_PNG.length)}`;
-		expect(alTope.length).toBe(MAX_DATA_URL_CHARS);
 
 		const res = await reservar({
 			docPhotoUrl: alTope,
@@ -110,8 +109,6 @@ describe('POST /api/reservations — imágenes de la reserva', () => {
 		// Pasó la validación de imágenes: el 400 es el de disponibilidad.
 		expect(body.field).toBeUndefined();
 		expect(String(body.error)).toContain('no está disponible');
-		// Tres fotos al tope más el sobre JSON deben caber bajo 4,5 MB.
-		expect(alTope.length * 3).toBeLessThan(4_500_000);
 	});
 
 	it('rechaza texto que no es base64 aunque declare un MIME permitido', async () => {

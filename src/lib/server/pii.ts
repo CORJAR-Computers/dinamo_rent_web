@@ -18,7 +18,7 @@ import {
  *    permisos separados.
  *  - Las imágenes del documento, la licencia y la firma (`docPhotoUrl`,
  *    `licensePhotoUrl`, `signatureDataUrl`) SÍ se cifran al escribir, con la
- *    misma clave: son data URLs de hasta 2 MB y un `pg_dump` o un backup
+ *    misma clave: son data URLs de hasta 1,2 millones de caracteres y un `pg_dump` o un backup
  *    filtrado las dejaba en claro, que es justo lo que la ley de datos
  *    personales no perdona. Van en `CAMPOS_PII_RESERVA` como el resto del
  *    snapshot, así que el backfill las cubre por el mismo camino.
@@ -64,7 +64,7 @@ export const CAMPOS_PII_CLIENTE = [
  *
  * Es un subconjunto de `CAMPOS_PII_RESERVA`: se cifran y descifran igual que el
  * resto del snapshot, y se nombran aparte porque el barrido de datos las mueve
- * en lotes más pequeños (son hasta 2 MB cada una).
+ * en lotes más pequeños (son hasta 1,2 millones de caracteres cada una).
  */
 export const CAMPOS_IMAGENES_RESERVA = [
   "docPhotoUrl",
@@ -76,7 +76,7 @@ export const CAMPOS_IMAGENES_RESERVA = [
  * `omit` de Prisma para las consultas que traen la fila entera pero no sirven el
  * expediente (listados del panel, operaciones de pago, `?pending=true` y el
  * feed incremental). Sin él la extensión descifraría hasta 3,6 MB por reserva
- * para nada.
+ * (6 MB con fotos heredadas de 2 MB) para nada.
  */
 export const SIN_FOTOS_EXPEDIENTE = {
   docPhotoUrl: true,

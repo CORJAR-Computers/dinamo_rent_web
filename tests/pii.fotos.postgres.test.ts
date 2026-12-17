@@ -24,7 +24,7 @@ import {
  *
  *  1. El tipo declarado de `docPhotoUrl`, `licensePhotoUrl` y
  *     `signatureDataUrl` es `text` sin límite, así que el sobre cifrado (+33 %
- *     sobre un data URL de 2 MB) no se trunca.
+ *     sobre un data URL del tope) no se trunca.
  *  2. Escribir con la extensión deja las tres fotos cifradas en la base y
  *     leerlas por la extensión (`findUnique`, como la ficha del panel) las
  *     devuelve byte a byte.

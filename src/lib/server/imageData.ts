@@ -22,9 +22,10 @@ const MIME_PERMITIDOS = ['image/jpeg', 'image/png', 'image/webp'];
  * deja las fotos muy por debajo (1280 px, calidad 0,75), así que no rechaza nada
  * legítimo y evita que una petición infle la base.
  *
- * Tres fotos a este tope suman 3,6 millones de caracteres. `?code=` es la
- * unica ruta del feed que sirve las fotos, y con este tope su respuesta cabe
- * con margen bajo el limite de 4,5 MB de una funcion de Vercel.
+ * Tres fotos a este tope suman 3,6 millones de caracteres, así que la respuesta
+ * de `?code=` (la única ruta del feed que sirve fotos) cabe con margen bajo el
+ * límite de 4,5 MB de una función de Vercel. Una fila con fotos heredadas del
+ * tope anterior (2 millones por foto) puede superarlo.
  */
 export const MAX_DATA_URL_CHARS = 1_200_000;
 

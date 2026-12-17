@@ -115,9 +115,10 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
         ok: true,
         // Esta es la única ruta del feed que sirve las fotos del expediente.
         // Viajan cifradas en la base; el `select` las pide y la extensión de
-        // Prisma las descifra antes de responder. El tope por foto
-        // (`MAX_DATA_URL_CHARS`) garantiza que la respuesta quepa bajo el
-        // límite de 4,5 MB de Vercel.
+        // Prisma las descifra antes de responder. Con fotos dentro del tope
+        // (`MAX_DATA_URL_CHARS`) la respuesta cabe bajo el límite de 4,5 MB
+        // de Vercel; una fila con fotos heredadas de 2 MB por foto puede
+        // superarlo.
         reservation,
       });
     }
@@ -287,7 +288,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
           where: { id: entityId },
           // El ACK solo lee `id`, `code`, `desktopRef` y `customerId`: sin el
           // `omit`, la extensión descifraba hasta 6 MB de fotos por reserva
-          // aceptada (tres data URLs de 2 MB) para no usarlas.
+          // aceptada (tres data URLs heredadas de 2 MB) para no usarlas.
           omit: SIN_FOTOS_EXPEDIENTE,
           include: { customer: true },
         });

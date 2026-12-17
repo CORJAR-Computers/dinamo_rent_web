@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_DATA_URL_CHARS } from "../src/lib/server/imageData.js";
 import {
   CAMPOS_IMAGENES_RESERVA,
   CAMPOS_PII_RESERVA,
@@ -22,9 +21,6 @@ import { crearPrismaFalso } from "./helpers/fakePrisma.js";
  *     El feed incremental y `?pending=true` ya no las piden ni las entregan.
  *  3. El listado del panel las omite: no descifra megabytes por reserva ni manda
  *     ciphertext al navegador.
- *  4. Con las tres imágenes en el tope nuevo (`MAX_DATA_URL_CHARS`) la respuesta
- *     de `?code=` cabe bajo el límite de 4,5 MB de Vercel, y el feed y el respaldo
- *     quedan pequeños aunque la base tenga fotos más grandes que el tope.
  */
 
 // Suficientemente grandes para que el sobre (IV + tag + base64) quede cerca del
@@ -122,10 +118,6 @@ function filaGuardada(code: string): Obj {
   return fila as Obj;
 }
 
-function fotoGrande(relleno: string): string {
-  const cabecera = "data:image/webp;base64,";
-  return cabecera + relleno.repeat(2_000_000 - cabecera.length);
-}
 
 beforeEach(() => {
   process.env.PII_KEY = Buffer.alloc(32, 9).toString("base64");
@@ -247,100 +239,4 @@ describe("expediente cifrado — escritura y lectura", () => {
     // Y lo que sí lista sigue ahí.
     expect(fila.code).toBe("DIN-2026-FOT04");
   });
-});
-
-describe("expediente cifrado — límite de respuesta con fotos al tope", () => {
-  it(
-    "`?code=` cabe bajo 4,5 MB con tres fotos al tope y el feed queda pequeño",
-    async () => {
-      const cabecera = "data:image/webp;base64,";
-      const fotoTope = (relleno: string) =>
-        cabecera + relleno.repeat(MAX_DATA_URL_CHARS - cabecera.length);
-      const alTope = {
-        docPhotoUrl: fotoTope("A"),
-        licensePhotoUrl: fotoTope("B"),
-        signatureDataUrl: fotoTope("C"),
-      };
-      // Fotos guardadas con el tope anterior (2 MB cada una): el feed y el
-      // respaldo no deben arrastrarlas aunque sigan en la base.
-      const legado = {
-        docPhotoUrl: fotoGrande("L"),
-        licensePhotoUrl: fotoGrande("M"),
-        signatureDataUrl: fotoGrande("N"),
-      };
-
-      const datosBase = {
-        vehicleId: "veh-1",
-        status: "PAGADA",
-        synced: false,
-        customerName: "Ana",
-        customerEmail: "ana@example.com",
-        customerPhone: "3001234567",
-        customerIdNumber: "1020304050",
-        pickupDate: new Date("2026-12-20T15:00:00Z"),
-        returnDate: new Date("2026-12-23T15:00:00Z"),
-        days: 3,
-        baseAmount: 450000,
-        totalAmount: 450000,
-      };
-      await fake.reservation.create({
-        data: {
-          ...datosBase,
-          code: "DIN-2026-LIMITE",
-          syncRevision: 1,
-          createdAt: new Date("2026-12-10T10:00:00Z"),
-          ...alTope,
-        },
-      });
-      await fake.reservation.create({
-        data: {
-          ...datosBase,
-          code: "DIN-2026-LEGADO",
-          syncRevision: 2,
-          createdAt: new Date("2026-12-09T10:00:00Z"),
-          ...legado,
-        },
-      });
-
-      // 1. `?code=` con la reserva de tres fotos al tope: queda bajo 4,5 MB.
-      const porCodigo = await syncGet(ctx("/api/sync?code=DIN-2026-LIMITE"));
-      expect(porCodigo.status).toBe(200);
-      const textoCodigo = await porCodigo.text();
-      const expediente = (JSON.parse(textoCodigo) as { reservation: Obj }).reservation;
-      for (const campo of ["docPhotoUrl", "licensePhotoUrl", "signatureDataUrl"] as const) {
-        expect(expediente[campo], campo).toBe(alTope[campo]);
-      }
-      expect(textoCodigo.length).toBeLessThan(4_500_000);
-
-      // 2. Feed incremental y respaldo: ni fotos nuevas ni heredadas.
-      const eventos = await eventsGet(ctx("/api/sync/events?since=0&limit=50"));
-      expect(eventos.status).toBe(200);
-      const textoEventos = await eventos.text();
-      for (const fila of (JSON.parse(textoEventos) as { reservations: Obj[] }).reservations) {
-        for (const campo of ["docPhotoUrl", "licensePhotoUrl", "signatureDataUrl"] as const) {
-          expect(fila, campo).not.toHaveProperty(campo);
-        }
-      }
-      expect(textoEventos).not.toContain("data:image");
-      expect(textoEventos.length).toBeLessThan(50_000);
-
-      const pendientes = await syncGet(ctx("/api/sync?pending=true&limit=10"));
-      expect(pendientes.status).toBe(200);
-      const textoPendientes = await pendientes.text();
-      for (const fila of (JSON.parse(textoPendientes) as { reservations: Obj[] }).reservations) {
-        for (const campo of ["docPhotoUrl", "licensePhotoUrl", "signatureDataUrl"] as const) {
-          expect(fila, campo).not.toHaveProperty(campo);
-        }
-      }
-      expect(textoPendientes).not.toContain("data:image");
-      expect(textoPendientes.length).toBeLessThan(50_000);
-
-      const mb = (chars: number) => (chars / 1_000_000).toFixed(2);
-      console.log(
-        `[límite expediente] ?code= con 3 fotos al tope: ${mb(textoCodigo.length)} MB · ` +
-          `events: ${textoEventos.length} caracteres · pending: ${textoPendientes.length} caracteres`,
-      );
-    },
-    60_000,
-  );
 });

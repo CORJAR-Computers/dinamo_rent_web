@@ -235,8 +235,11 @@ El ERP las obtiene con `GET /api/sync?code=<código>`, que sí las sirve (data U
 `data:image/...;base64,...` en `reservation`) y es la única ruta del feed que las descifra.
 En la base viajan **cifradas** y el resto de lecturas de la web no las descifra.
 
-Cada foto admite hasta ~900 KB de data URL (`MAX_DATA_URL_CHARS` = 1.200.000 caracteres),
-así que la respuesta de `?code=` con las tres fotos cabe con margen bajo 4,5 MB.
+Cada foto nueva admite hasta ~900 KB de data URL (`MAX_DATA_URL_CHARS` = 1.200.000
+caracteres), así que la respuesta de `?code=` con las tres fotos cabe con margen bajo 4,5 MB.
+Las fotos guardadas con el tope anterior (2.000.000 de caracteres cada una) pueden seguir
+superando 4,5 MB en `?code=` si una reserva tiene las tres: hay que revisar si existen antes
+de darlo por cerrado.
 
 ### 2.6 Códigos de respuesta
 

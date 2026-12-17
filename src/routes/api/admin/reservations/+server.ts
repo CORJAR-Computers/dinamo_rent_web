@@ -11,8 +11,8 @@ export const GET: RequestHandler = async ({ cookies }) => {
 	try {
 		const reservations = await prisma.reservation.findMany({
 			orderBy: { createdAt: 'desc' },
-			// El panel lista reservas, no expedientes: las fotos son hasta 2 MB cada
-			// una y no se muestran aquí. Al omitirlas la extensión no las descifra y
+			// El panel lista reservas, no expedientes: las fotos son hasta 1,2
+			// millones de caracteres cada una y no se muestran aquí. Al omitirlas la extensión no las descifra y
 			// la respuesta no arrastra megabytes de ciphertext.
 			omit: SIN_FOTOS_EXPEDIENTE,
 			include: {
