@@ -87,9 +87,6 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
 				returnLocation: true,
 				insurancePlan: true,
 				extras: true,
-				signatureDataUrl: true,
-				docPhotoUrl: true,
-				licensePhotoUrl: true,
 				notes: true,
 				synced: true,
 				syncedAt: true,
@@ -147,8 +144,11 @@ export const GET: RequestHandler = async ({ url, request, cookies }) => {
 			nextSince,
 			hasMore,
 			count: reservations.length,
-			// Las fotos se guardan cifradas; el `select` las pide y la extensión de
-			// Prisma las descifra antes de responder, que es lo que el ERP necesita.
+			// Las fotos del expediente no viajan en el feed: tres fotos por
+			// reserva (hasta 6 MB con las heredadas de 2 MB) pueden superar el
+			// límite de 4,5 MB de Vercel por página. El `select` no las pide
+			// (así ni se descifran) y el ERP las obtiene por
+			// `GET /api/sync?code=<código>` cuando las necesita.
 			reservations,
 		});
 	} catch (e) {

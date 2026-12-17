@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { MAX_DATA_URL_CHARS } from '../src/lib/server/imageData.js';
 
 /**
  * Regresión del endurecimiento de las imágenes de la reserva web.
@@ -54,6 +55,7 @@ const BASE = {
 /** Data URL mínima y válida, del tipo que produce `imageCompression.ts`. */
 const WEBP_VALIDA = 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAUAmJQBOgCHwAP7+4AAAAA==';
 const PNG_VALIDO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+const CABECERA_PNG = 'data:image/png;base64,';
 
 function reservar(extra: Record<string, unknown>): Promise<Response> {
 	return POST({
@@ -84,13 +86,29 @@ describe('POST /api/reservations — imágenes de la reserva', () => {
 		expect(String(body.error)).toContain('data URL');
 	});
 
-	it('rechaza una imagen por encima del tope de tamaño', async () => {
-		const res = await reservar({ licensePhotoUrl: `data:image/png;base64,${'A'.repeat(2_000_000)}` });
+	it('rechaza una imagen un carácter por encima del tope de tamaño', async () => {
+		const justoEncima = `${CABECERA_PNG}${'A'.repeat(MAX_DATA_URL_CHARS - CABECERA_PNG.length + 1)}`;
+		const res = await reservar({ licensePhotoUrl: justoEncima });
 		const body = (await res.json()) as Record<string, unknown>;
 
 		expect(res.status).toBe(400);
 		expect(body.field).toBe('licensePhotoUrl');
-		expect(String(body.error)).toContain('1,5 MB');
+		expect(String(body.error)).toContain('900 KB');
+	});
+
+	it('acepta una imagen justo en el tope de tamaño', async () => {
+		const alTope = `${CABECERA_PNG}${'A'.repeat(MAX_DATA_URL_CHARS - CABECERA_PNG.length)}`;
+
+		const res = await reservar({
+			docPhotoUrl: alTope,
+			licensePhotoUrl: alTope,
+			signatureDataUrl: alTope
+		});
+		const body = (await res.json()) as Record<string, unknown>;
+
+		// Pasó la validación de imágenes: el 400 es el de disponibilidad.
+		expect(body.field).toBeUndefined();
+		expect(String(body.error)).toContain('no está disponible');
 	});
 
 	it('rechaza texto que no es base64 aunque declare un MIME permitido', async () => {

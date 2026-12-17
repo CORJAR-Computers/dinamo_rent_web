@@ -7,6 +7,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { Client } from 'pg';
 import { PrismaClient } from '#generated/client.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { MAX_DATA_URL_CHARS } from '../src/lib/server/imageData.js';
 import {
   PREFIJO_CIFRADO,
   extensionPii,
@@ -23,16 +24,16 @@ import {
  *
  *  1. El tipo declarado de `docPhotoUrl`, `licensePhotoUrl` y
  *     `signatureDataUrl` es `text` sin límite, así que el sobre cifrado (+33 %
- *     sobre un data URL de 2 MB) no se trunca.
+ *     sobre un data URL del tope) no se trunca.
  *  2. Escribir con la extensión deja las tres fotos cifradas en la base y
  *     leerlas por la extensión (`findUnique`, como la ficha del panel) las
  *     devuelve byte a byte.
  *  3. El backfill `/api/admin/pii/cifrar` migra las fotos heredadas, baja
  *     `restantes` a 0 y es idempotente.
- *  4. Recorrido de ida y vuelta por las tres rutas del ERP
- *     (`/api/sync?code=`, `/api/sync?pending=true`, `/api/sync/events`): los
- *     data URLs vuelven byte a byte idénticos, incluida una reserva con las tres
- *     fotos grandes.
+ *  4. Recorrido de ida y vuelta por las rutas del ERP, con una reserva de tres
+ *     fotos al tope nuevo: `?code=` las devuelve idénticas y la respuesta cabe
+ *     bajo 4,5 MB; `?pending=true` y `/api/sync/events` no llevan fotos y quedan
+ *     pequeños.
  *
  * Se omite sin `PII_CORTE_DATABASE_URL`, igual que el ensayo del corte PII: en
  * CI lo pone el workflow, en local solo existe si alguien levanta un Postgres.
@@ -48,7 +49,7 @@ const urlServicio = process.env.PII_CORTE_DATABASE_URL?.trim();
 /** Data URL del tamaño máximo que acepta la web (`MAX_DATA_URL_CHARS`). */
 function fotoGrande(relleno: string): string {
   const cabecera = 'data:image/webp;base64,';
-  return cabecera + relleno.repeat(2_000_000 - cabecera.length);
+  return cabecera + relleno.repeat(MAX_DATA_URL_CHARS - cabecera.length);
 }
 
 const FOTOS = {
@@ -336,7 +337,7 @@ describePg('fotos del expediente — Postgres real', () => {
     expect(despues[0].docPhotoUrl).toBe(cifradoTrasPrimera);
   });
 
-  it('las tres rutas del ERP devuelven los data URLs idénticos, también los grandes', async () => {
+  it('`?code=` sirve las fotos al tope bajo 4,5 MB y el feed y el respaldo no llevan fotos', async () => {
     const grandes = {
       docPhotoUrl: fotoGrande('A'),
       licensePhotoUrl: fotoGrande('B'),
@@ -347,34 +348,43 @@ describePg('fotos del expediente — Postgres real', () => {
     // 1. `/api/sync?code=…` — la ruta de documentos que usa el mostrador.
     const porCodigo = await syncGet(request('/api/sync?code=DIN-2026-GRANDE'));
     expect(porCodigo.status).toBe(200);
-    const una = ((await porCodigo.json()) as { reservation: Reserva }).reservation;
+    const textoCodigo = await porCodigo.text();
+    const una = (JSON.parse(textoCodigo) as { reservation: Reserva }).reservation;
     for (const campo of ['docPhotoUrl', 'licensePhotoUrl', 'signatureDataUrl'] as const) {
       expect(una[campo].length, campo).toBe(grandes[campo].length);
       expect(una[campo], campo).toBe(grandes[campo]);
     }
+    expect(new TextEncoder().encode(textoCodigo).length).toBeLessThan(4_500_000);
 
-    // 2. `/api/sync?pending=true` — el respaldo de la Fase A.
+    // 2. `/api/sync?pending=true` — el respaldo de la Fase A: sin fotos.
     const pendientes = await syncGet(request('/api/sync?pending=true&limit=50'));
     expect(pendientes.status).toBe(200);
-    const cuerpoPendientes = (await pendientes.json()) as { reservations: Reserva[] };
-    const grande = cuerpoPendientes.reservations.find((r) => r.code === 'DIN-2026-GRANDE');
-    expect(grande).toBeDefined();
+    const textoPendientes = await pendientes.text();
+    const cuerpoPendientes = JSON.parse(textoPendientes) as { reservations: Reserva[] };
+    const enRespaldo = cuerpoPendientes.reservations.find((r) => r.code === 'DIN-2026-GRANDE');
+    expect(enRespaldo).toBeDefined();
     for (const campo of ['docPhotoUrl', 'licensePhotoUrl', 'signatureDataUrl'] as const) {
-      expect(grande![campo], campo).toBe(grandes[campo]);
+      expect(enRespaldo!, campo).not.toHaveProperty(campo);
     }
+    expect(textoPendientes).not.toContain('data:image');
+    expect(textoPendientes.length).toBeLessThan(100_000);
 
-    // 3. `/api/sync/events` — el feed incremental.
+    // 3. `/api/sync/events` — el feed incremental: sin fotos.
     const eventos = await eventsGet(request('/api/sync/events?since=0&limit=100'));
     expect(eventos.status).toBe(200);
-    const cuerpoEventos = (await eventos.json()) as { reservations: Reserva[] };
+    const textoEventos = await eventos.text();
+    const cuerpoEventos = JSON.parse(textoEventos) as { reservations: Reserva[] };
     const enEventos = cuerpoEventos.reservations.find((r) => r.code === 'DIN-2026-GRANDE');
     expect(enEventos).toBeDefined();
     for (const campo of ['docPhotoUrl', 'licensePhotoUrl', 'signatureDataUrl'] as const) {
-      expect(enEventos![campo], campo).toBe(grandes[campo]);
+      expect(enEventos!, campo).not.toHaveProperty(campo);
     }
+    expect(textoEventos).not.toContain('data:image');
+    expect(textoEventos.length).toBeLessThan(100_000);
 
-    // La reserva pequeña también vuelve intacta por el feed.
+    // La reserva pequeña también viaja sin fotos por el feed.
     const pequena = cuerpoEventos.reservations.find((r) => r.code === 'DIN-2026-FOT01');
-    expect(pequena!.docPhotoUrl).toBe(FOTOS.docPhotoUrl);
+    expect(pequena).toBeDefined();
+    expect(pequena!).not.toHaveProperty('docPhotoUrl');
   });
 });

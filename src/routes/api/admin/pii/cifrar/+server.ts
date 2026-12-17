@@ -39,8 +39,9 @@ const LOTE_MAXIMO = 500;
 /**
  * Las fotos del expediente van en su propio lote, mucho más pequeño.
  *
- * Son data URLs de hasta 2 MB y cada reserva trae tres: un lote de 100 las
- * cargaría todas en memoria a la vez (~600 MB) y en Vercel eso es un OOM. Con
+ * Son data URLs de hasta 1,2 millones de caracteres (2 MB las heredadas) y cada
+ * reserva trae tres: un lote de 100 las cargaría todas en memoria a la vez
+ * (~400–600 MB) y en Vercel eso es un OOM. Con
  * cinco por llamada el barrido avanza sin riesgo y el bucle del runbook sigue
  * terminando, porque `restantes` baja con cada pasada.
  */

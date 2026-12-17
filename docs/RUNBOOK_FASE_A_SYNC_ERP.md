@@ -217,7 +217,7 @@ Cada elemento de `reservations` trae la reserva con su vehículo, su cliente y s
 
 | Bloque | Campos |
 | --- | --- |
-| Reserva | `id`, `code`, `status`, `days`, `baseAmount`, `extrasAmount`, `insuranceAmount`, `blockingAmount`, `totalAmount`, `pickupDate`, `returnDate`, `pickupTime`, `returnTime`, `pickupLocation`, `returnLocation`, `insurancePlan`, `extras`, `notes`, `signatureDataUrl`, `docPhotoUrl`, `licensePhotoUrl`, `synced`, `syncedAt`, `desktopRef`, `syncRevision`, `createdAt` |
+| Reserva | `id`, `code`, `status`, `days`, `baseAmount`, `extrasAmount`, `insuranceAmount`, `blockingAmount`, `totalAmount`, `pickupDate`, `returnDate`, `pickupTime`, `returnTime`, `pickupLocation`, `returnLocation`, `insurancePlan`, `extras`, `notes`, `synced`, `syncedAt`, `desktopRef`, `syncRevision`, `createdAt` |
 | `vehicle` | `id`, `name`, `plate`, `image` |
 | `customer` | `id`, `docType`, `docNumber`, `names`, `lastnames`, `fullName`, `email`, `phone`, `license`, `hotel`, `desktopId` |
 | `payment` | `status`, `amount`, `installments`, `transactionId`, `cardBrand`, `cardLast4`, **`token`**, **`tokenStatus`**, **`tokenValidUntil`**, **`tokenFranchise`** (`payment` puede ser `null`) |
@@ -228,11 +228,18 @@ se entere cuando el token muere (`tokenStatus = EXPIRADO` o `CANCELADO`) sin gas
 cobro. `tokenValidUntil` se entrega tal cual lo informa la pasarela (el ERP lo guarda como texto
 ISO-8601).
 
-Los documentos (`docPhotoUrl`, `licensePhotoUrl`, `signatureDataUrl`) son data URLs
-(`data:image/...;base64,...`) embebidos en la propia reserva, no rutas: el ERP no
-descarga nada aparte. En la base viajan **cifrados**; las tres rutas del feed
-(`?code=`, `?pending=true` y `/api/sync/events`) los descifran al servirlos, y el resto de
-lecturas de la web no los descifra para no arrastrar megabytes por fila.
+Las fotos del expediente (`docPhotoUrl`, `licensePhotoUrl`, `signatureDataUrl`) **no viajan**
+en `/api/sync/events` ni en `?pending=true`. Tres fotos de 2 MB ya superan el límite de
+4,5 MB por respuesta de Vercel con una sola reserva, y una página con 50 las multiplica.
+El ERP las obtiene con `GET /api/sync?code=<código>`, que sí las sirve (data URLs
+`data:image/...;base64,...` en `reservation`) y es la única ruta del feed que las descifra.
+En la base viajan **cifradas** y el resto de lecturas de la web no las descifra.
+
+Cada foto nueva admite hasta ~900 KB de data URL (`MAX_DATA_URL_CHARS` = 1.200.000
+caracteres), así que la respuesta de `?code=` con las tres fotos cabe con margen bajo 4,5 MB.
+Las fotos guardadas con el tope anterior (2.000.000 de caracteres cada una) pueden seguir
+superando 4,5 MB en `?code=` si una reserva tiene las tres: hay que revisar si existen antes
+de darlo por cerrado.
 
 ### 2.6 Códigos de respuesta
 
